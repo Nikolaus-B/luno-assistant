@@ -44,4 +44,7 @@ export const sfx = {
   pop: () => blip(520, 980, 0.12, 0.06),
   bonk: () => blip(220, 110, 0.16, 0.07, 'triangle'),
   select: () => blip(760, 900, 0.06, 0.035),
+  tink: () => blip(2400, 3100, 0.09, 0.03),
+  boop: () => blip(330, 520, 0.14, 0.07),
+  whoosh: () => blip(900, 240, 0.35, 0.035, 'triangle'),
 };
