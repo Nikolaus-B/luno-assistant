@@ -65,7 +65,7 @@ All transitions are blended (damped springs), never snapped.
 - **60 fps** on a mid phone (iPhone 12 / Pixel 6 class); no long tasks > 50 ms during the conversation.
 - **CLS = 0**: robot area has a fixed size; the typewriter reserves the full line height up front (the full text is rendered invisible, letters are revealed on top).
 - **LCP < 2 s** on a fast-4G phone: the poster image (WebP/AVIF, ≤ 60 KB) is the LCP element.
-- **Initial JS ≤ 120 KB gz** without the 3D chunk; 3D chunk ≤ 250 KB gz, loaded after first paint.
+- **Initial JS ≤ 190 KB gz** without the 3D chunk (Next 16 + React 19 baseline is ~165 KB); 3D chunk ≤ 250 KB gz, loaded after first paint.
 - Model: ≤ 30k triangles, ≤ 10 draw calls, GLB ≤ 400 KB, no textures above 512 px.
 - Canvas: DPR capped at 1.75, rendering stops when the tab is hidden or the robot is off-screen.
 - Measured with Lighthouse (mobile preset) and a Chrome performance trace; numbers go in each PR.

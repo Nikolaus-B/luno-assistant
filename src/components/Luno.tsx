@@ -1,0 +1,39 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import { useEffect, useState } from 'react';
+
+// 3D loads after first paint; the SVG poster holds the exact same box, so nothing shifts.
+const LunoScene = dynamic(() => import('./LunoScene'), { ssr: false });
+
+function hasWebGL() {
+  try {
+    return !!document.createElement('canvas').getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
+
+export default function Luno({ mood }: { mood: string }) {
+  const [ready, setReady] = useState(false);
+  const [webgl, setWebgl] = useState(false);
+  useEffect(() => setWebgl(hasWebGL()), []);
+
+  return (
+    <div className="luno" data-mood={mood} data-ready={ready}>
+      <div className="luno-orbits" aria-hidden="true">
+        <span /><span /><span />
+      </div>
+      <div className="luno-echo" aria-hidden="true">
+        <span /><span /><span />
+      </div>
+      {/* Poster is a real image so it is the LCP element (typed text would keep moving LCP). */}
+      <img className="luno-poster" src="/luno-poster.svg" alt="" width={400} height={400} fetchPriority="high" />
+      {webgl && (
+        <div className="luno-canvas" aria-hidden="true">
+          <LunoScene onReady={() => setReady(true)} />
+        </div>
+      )}
+    </div>
+  );
+}
