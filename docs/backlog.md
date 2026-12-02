@@ -12,6 +12,11 @@ Bounded list. After the owner reviews v0, items go in small PRs, each with the c
 - [ ] Sleep easter egg after 60 s idle (ring dims, eyes close).
 - [ ] Real sending (needs a backend decision; no third-party sign-ups without the owner).
 
+## Touch ideas (later)
+- [ ] Drag to spin Luno with inertia; springs back to face the visitor.
+- [ ] Long-press on the glass: Luno "scans" the finger (a mint line sweeps the visor).
+- [ ] Touch reactions for keyboard users (e.g. a hidden "poke" shortcut) if they prove popular.
+
 ## PR checklist
 - Performance: Lighthouse mobile + desktop numbers, no new long tasks.
 - Accessibility: keyboard-only pass, screen-reader labels, contrast.

@@ -9,6 +9,8 @@ export const luno = {
   /** Bumped on each typed character, so eyes can flick toward the caret. */
   keystrokes: 0,
   reducedMotion: false,
+  /** Set by the conversation: called when Luno gets poked too many times. */
+  onTickled: undefined as (() => void) | undefined,
 };
 
 export function setMood(m: Mood) {

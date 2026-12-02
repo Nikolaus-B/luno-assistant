@@ -29,6 +29,7 @@ export default function Conversation() {
   const [echo, setEcho] = useState<{ text: string; id: number } | null>(null);
   const [nudge, setNudge] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tickled, setTickled] = useState(false);
 
   const robotRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
@@ -57,6 +58,20 @@ export default function Conversation() {
     return () => {
       mq.removeEventListener('change', apply);
       t.forEach(clearTimeout);
+    };
+  }, []);
+
+  // Too many pokes: a short in-character line.
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>;
+    luno.onTickled = () => {
+      setTickled(true);
+      clearTimeout(t);
+      t = setTimeout(() => setTickled(false), 2600);
+    };
+    return () => {
+      luno.onTickled = undefined;
+      clearTimeout(t);
     };
   }, []);
 
@@ -226,8 +241,8 @@ export default function Conversation() {
             <p className="sr-only" aria-live="polite">{text}</p>
           </div>
 
-          <p className="nudge" data-show={nudge} aria-live="polite">
-            {nudge ? 'Still there? No rush.' : ''}
+          <p className="nudge" data-show={nudge || tickled} aria-live="polite">
+            {tickled ? 'Hey, that tickles! I\u2019m dizzy now.' : nudge ? 'Still there? No rush.' : ''}
           </p>
 
           <div className="answer" ref={answerRef} data-show={showInput} inert={!showInput}>
