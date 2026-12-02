@@ -17,23 +17,34 @@ Source: `docs/brief.md`, `docs/reference.md`.
 
 Packages (common, nothing unusual): `next`, `react`, `three`, `@react-three/fiber`. Optional later: `@react-three/drei` (only if it saves real code). No UI kit, no animation library at first — CSS transitions + R3F `useFrame` are enough. **I will ask before adding anything else.**
 
-## 2. Robot design (proposal, owner confirms)
-- Keep from the notes: sphere body, Saturn-like **orbit ring**, antenna, warm beige plastic.
-- Change: instead of a curved CRT screen (too close to L.I.S.A.), a **flat dark glass face** with soft light-dot eyes, drawn on a canvas texture so the eyes can change shape per state.
-- Echo motif: thin **concentric ripples** spread from Luno while it "speaks" (typewriter running) — like a voice echo.
-- Orbit motif: the ring orbits slowly; on "happy" Luno itself makes one small orbit loop.
+## 2. Robot design (decided)
+- Warm beige satin sphere, **dark rounded-rectangle glass visor**, two glowing **mint eyes**, a thin silver **orbit ring** with three small mint lights. **No antenna**, no limbs, no CRT.
+- Final look comes from the owner's reference sheet (orthographic views + expression row), then modelled in Blender.
+- Eyes are drawn on a canvas texture inside the visor, so they can change shape per state and follow the cursor/caret.
+- Echo motif: thin **concentric ripples** spread from Luno while it "speaks" (typewriter running).
+- Orbit motif: the ring orbits slowly, its lights chase; on "happy" Luno itself makes one small orbit loop.
+
+## 2a. Visual style (decided)
+Taken from the owner's admin UI (style only, not its layout):
+- Background `#efeff0`, frosted translucent cards (`#e9e9ead9` + backdrop blur), hairlines `#00000014`, white top edge `#ffffffb3`.
+- Text `#18181a`, muted `#65656a`; dark surfaces `#242426`.
+- Accent mint `#93d9bb`, mint text `#1f6b4e` — same mint as Luno's eyes.
+- System font stack (SF Pro on Apple); big display text weight 300; mono for small labels.
+- Pill chips (radius 99px), selected chip dark `#242426` with white text; cards radius 18–22px.
 
 ## 3. Conversation flow (v0 draft)
 One question per screen, Luno's line is typed out, answer via chips or one field.
 
+English only. No budget/timeline steps in v0 — the focus is a flawless flow.
+
 1. **Greeting** — "Hi, I'm Luno. Senya's busy, so I answer for him. Got a minute?" → chips: `Let's go` / `Who's Senya?`
 2. **Name** — text field.
 3. **What do you need?** — chips: `AI agent system` / `Automation` / `Content help` / `Just saying hi`
-4. **Budget** — chips (values TBD by owner).
-5. **Timeline** — chips: `ASAP` / `This month` / `No rush`
-6. **Details** — textarea, optional.
-7. **Contact** — email field (validated in the browser only; nothing stored or sent in v0).
-8. **Summary** — all answers in a card, each editable ("Change"); `Send to Senya` button is a stub in v0 ("Sending comes soon").
+4. **Details** — textarea, optional.
+5. **Contact** — email field (validated in the browser only; nothing stored or sent in v0).
+6. **Summary** — all answers in a card, each editable ("Change"); `Send to Senya` button is a stub in v0 ("Sending comes soon").
+
+Micro-reactions beyond the step states: eyes follow the text caret while typing; a chip under the pointer pulls the ring toward it; 20 s idle on a step → Luno leans in ("Still there?"); invalid email → ring lights flash warm red.
 
 Implementation: a plain array of steps `{ id, line, input: 'chips' | 'text' | 'email' | 'textarea', options?, reaction(answer), mood }` and a `useReducer`. No form library. Copy lives in one file so a second language is easy later.
 
@@ -69,12 +80,13 @@ All transitions are blended (damped springs), never snapped.
 - Off by default; toggle in the corner, choice remembered in `localStorage` (with try/catch).
 - Short blips made with the Web Audio API (no audio files): soft tick per few letters, "pop" on happy, low "bonk" on error.
 
-## 8. Blender
-- Blender 5.3 is installed. **blender-mcp is not connected** to Claude Code yet.
-- Until it is, v0 uses a placeholder Luno built from three.js primitives (sphere + torus ring + antenna + canvas face) — same states, same API, so swapping in the GLB later changes one component.
+## 8. Blender (decided: headless scripts, no MCP)
+- Blender 5.3 runs headless: `/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/blender/luno.py`.
+- The script builds the model, exports `public/luno.glb` and renders preview PNGs; previews are checked and the script is refined. The model lives as code in the repo, so every change is reviewable in a PR.
+- Until the reference sheet arrives, v0 uses a placeholder Luno from three.js primitives (sphere + visor + torus ring + canvas eyes) with the same states and API, so swapping in the GLB changes one component.
 
-## 9. Open questions for the owner
-1. Robot face: flat glass face with light eyes (proposed) or keep the CRT look?
-2. Site language: English, Ukrainian, or both?
-3. Budget chip values.
-4. OK to install `next`, `react`, `three`, `@react-three/fiber`?
+## 9. Skills
+Project-local design/animation skills live in `.claude/skills/` (see `SOURCES.md`).
+
+## 10. Decisions log
+- 2026-12-02: no antenna; flat glass visor; Valhalla-admin style; English only; no budget/timeline in v0; Blender via headless scripts; packages `next`, `react`, `three`, `@react-three/fiber` approved.
