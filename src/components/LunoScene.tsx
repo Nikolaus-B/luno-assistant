@@ -2,17 +2,29 @@
 
 // Luno from public/luno.glb (built by scripts/blender/luno.py). Node names are the contract:
 // Luno_Body, Luno_Eyes, Luno_Ring > Luno_RingSpin, Luno_Light_0..2.
-import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useLoader, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Suspense, useEffect, useMemo, useRef } from 'react';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { luno } from '@/lib/luno';
+import { sfx } from '@/lib/sound';
 import type { Mood } from '@/lib/flow';
 
 const MINT = new THREE.Color('#93d9bb');
 const WARN = new THREE.Color('#ff8a7a');
 const { damp } = THREE.MathUtils;
+
+// Touch reactions. Each one briefly overrides the mood's eye shape.
+type React = 'tickle' | 'boop' | 'dizzy';
+const REACT_SHAPES: Record<React, number[]> = { tickle: [0, 0, 1, 0, 0], boop: [0, 1, 0, 0, 0], dizzy: [0, 0, 0, 1, 0] };
+const REACT_TIME: Record<React, number> = { tickle: 0.8, boop: 0.6, dizzy: 1.4 };
+
+function partOf(name: string): 'glass' | 'blade' | 'body' {
+  if (/^Luno_(Eyes|Glass|Visor)/.test(name)) return 'glass';
+  if (/^Luno_(Blade|Light)/.test(name)) return 'blade';
+  return 'body';
+}
 
 // Eye shape weights per mood: [dot, wide, arc, x, loading]
 const SHAPES: Record<Mood, number[]> = {
@@ -101,13 +113,82 @@ function Robot({ onReady }: { onReady: () => void }) {
     warn: 0,
     keys: 0,
     flick: 0,
+    react: null as React | null,
+    reactAt: -10,
+    boopAt: -10,
+    spinBoost: 0,
+    flash: 0,
+    glass: null as { u: number; v: number } | null,
+    ripples: [] as { u: number; v: number; t0: number }[],
+    pokes: [] as number[],
+    now: 0,
+    base: 1,
   });
+
+  function react(kind: React) {
+    const st = s.current;
+    st.react = kind;
+    st.reactAt = st.now;
+  }
+
+  // Five pokes within three seconds: Luno gets dizzy and says so.
+  function poke() {
+    const st = s.current;
+    st.pokes = [...st.pokes.filter((p) => st.now - p < 3), st.now];
+    if (st.pokes.length >= 5) {
+      st.pokes = [];
+      react('dizzy');
+      st.spinBoost = 12;
+      luno.onTickled?.();
+      return true;
+    }
+    return false;
+  }
+
+  function onDown(e: ThreeEvent<PointerEvent>) {
+    e.stopPropagation();
+    const st = s.current;
+    const part = partOf(e.object.name);
+    if (poke()) return sfx.bonk();
+    if (part === 'glass') {
+      // Echo ripple on the glass where it was touched.
+      if (e.uv) st.ripples.push({ u: e.uv.x, v: e.uv.y, t0: st.now });
+      react('tickle');
+      sfx.tink();
+    } else if (part === 'blade') {
+      st.spinBoost = luno.reducedMotion ? 0 : 9;
+      st.flash = 1;
+      sfx.whoosh();
+    } else {
+      st.boopAt = st.now;
+      react('boop');
+      sfx.boop();
+    }
+  }
+
+  function onMove(e: ThreeEvent<PointerEvent>) {
+    s.current.glass = partOf(e.object.name) === 'glass' && e.uv ? { u: e.uv.x, v: e.uv.y } : null;
+  }
+
+  function onOver(e: ThreeEvent<PointerEvent>) {
+    e.stopPropagation();
+    document.body.style.cursor = 'pointer';
+  }
+
+  function onOut() {
+    s.current.glass = null;
+    document.body.style.cursor = '';
+  }
+
+  useEffect(() => () => void (document.body.style.cursor = ''), []);
 
   useFrame((state, dt) => {
     dt = Math.min(dt, 1 / 20); // avoid jumps after a tab switch
     const t = state.clock.elapsedTime;
     const st = s.current;
+    st.now = t;
     const rm = luno.reducedMotion;
+    if (st.react && t - st.reactAt > REACT_TIME[st.react]) st.react = null;
     if (luno.mood !== st.mood) {
       st.mood = luno.mood;
       st.since = t;
@@ -135,18 +216,34 @@ function Robot({ onReady }: { onReady: () => void }) {
       scale = 1 + Math.sin((age / 0.9) * Math.PI) * 0.05;
     }
     if (!rm && mood === 'error' && age < 0.5) ox = Math.sin(age * 55) * 0.05 * (1 - age / 0.5);
-    root.current.position.set(ox, bob, oz);
-    root.current.scale.setScalar(damp(root.current.scale.x, scale, 12, dt));
+    // Boop: a quick squash-and-hop, like a tapped balloon.
+    const bt = t - st.boopAt;
+    let hop = 0, sx = 1, sy = 1;
+    if (!rm && bt < 0.6) {
+      const k = Math.exp(-bt * 7) * Math.sin(bt * 26);
+      sy = 1 - k * 0.08;
+      sx = 1 + k * 0.05;
+      hop = Math.sin(Math.min(bt / 0.45, 1) * Math.PI) * 0.12;
+    }
+    root.current.position.set(ox, bob + hop, oz);
+    st.base = damp(st.base, scale, 12, dt);
+    root.current.scale.set(st.base * sx, st.base * sy, st.base * sx);
 
     const lean = mood === 'listening' ? 1 : mood === 'thinking' ? -0.4 : 0;
-    tilt.current.rotation.y = damp(tilt.current.rotation.y, st.lookX * 0.32, 5, dt);
-    tilt.current.rotation.x = damp(tilt.current.rotation.x, st.lookY * 0.25 + lean * 0.06, 5, dt);
+    // Hovering the glass: Luno looks at the finger instead of the page.
+    const gx = st.glass ? (st.glass.u - 0.5) * 2 : st.lookX;
+    const gy = st.glass ? (st.glass.v - 0.5) * 2 : st.lookY;
+    const shiver = !rm && st.react === 'tickle' ? Math.sin(t * 60) * 0.03 * (1 - (t - st.reactAt) / REACT_TIME.tickle) : 0;
+    tilt.current.rotation.y = damp(tilt.current.rotation.y, gx * 0.32, 5, dt) + shiver * 0.3;
+    tilt.current.rotation.x = damp(tilt.current.rotation.x, gy * 0.25 + lean * 0.06, 5, dt);
     tilt.current.rotation.z = damp(tilt.current.rotation.z, rm ? 0 : Math.sin(t * 0.7) * 0.03 - st.lookX * 0.05, 4, dt);
 
     // Ring: spins faster and tilts when thinking, nervous on error.
     const speed = mood === 'thinking' ? 2.4 : mood === 'error' ? 3.2 : mood === 'happy' ? 1.4 : 0.35;
     st.ringSpeed = damp(st.ringSpeed, rm ? 0.15 : speed, 3, dt);
-    st.ringSpin += st.ringSpeed * dt;
+    st.spinBoost = damp(st.spinBoost, 0, 1.6, dt); // flicked blades coast to a stop
+    st.ringSpin += (st.ringSpeed + st.spinBoost) * dt;
+    st.flash = damp(st.flash, 0, 4, dt);
     st.ringTilt = damp(st.ringTilt, mood === 'thinking' ? 0.32 : mood === 'listening' ? -st.lookX * 0.15 : 0, 4, dt);
     ring.current.rotation.z = st.ringTilt;
     parts.spin.rotation.y = st.ringSpin;
@@ -154,11 +251,11 @@ function Robot({ onReady }: { onReady: () => void }) {
     lightMats.forEach((m, i) => {
       m.color.copy(MINT).lerp(WARN, st.warn);
       const chase = mood === 'thinking' ? 0.5 + 0.5 * Math.sin(t * 8 - i * 2.1) : 1;
-      m.color.multiplyScalar(0.55 + 0.45 * chase);
+      m.color.multiplyScalar(0.55 + 0.45 * chase + st.flash * 1.5);
     });
 
     // Eyes.
-    const target = SHAPES[mood];
+    const target = st.react ? REACT_SHAPES[st.react] : SHAPES[mood];
     st.shape = st.shape.map((w, i) => damp(w, target[i], 12, dt));
     if (t > st.nextBlink) {
       st.blinkStart = t;
@@ -171,10 +268,13 @@ function Robot({ onReady }: { onReady: () => void }) {
 
   function drawEyes(st: typeof s.current, t: number, rm: boolean, blink: number) {
     const speaking = st.mood === 'speaking' && !rm ? 1 + Math.sin(t * 14) * 0.06 : 1;
-    const lx = st.lookX * 34 + st.flick * 6;
-    const ly = st.lookY * 22;
+    const gx = st.glass ? (st.glass.u - 0.5) * 2 : st.lookX;
+    const gy = st.glass ? (st.glass.v - 0.5) * 2 : st.lookY;
+    const lx = gx * 34 + st.flick * 6;
+    const ly = gy * 22;
     const thinkPhase = Math.floor(t * 4) % 3;
-    const key = [st.shape.map((w) => w.toFixed(2)).join(), blink.toFixed(2), speaking.toFixed(3), lx.toFixed(1), ly.toFixed(1), thinkPhase, st.warn.toFixed(2)].join('|');
+    st.ripples = st.ripples.filter((r) => t - r.t0 < 0.9);
+    const key = [st.ripples.length ? t.toFixed(3) : '', st.shape.map((w) => w.toFixed(2)).join(), blink.toFixed(2), speaking.toFixed(3), lx.toFixed(1), ly.toFixed(1), thinkPhase, st.warn.toFixed(2)].join('|');
     if (key === eyes.last) return;
     eyes.last = key;
 
@@ -222,12 +322,20 @@ function Robot({ onReady }: { onReady: () => void }) {
         ctx.fill();
       }
     }
+    for (const r of st.ripples) {
+      const p = (t - r.t0) / 0.9;
+      ctx.globalAlpha = (1 - p) * 0.85;
+      ctx.lineWidth = 6 * (1 - p) + 1;
+      ctx.beginPath();
+      ctx.arc(r.u * W, r.v * H, rm ? 36 : 14 + p * 150, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.globalAlpha = 1;
     eyes.tex.needsUpdate = true;
   }
 
   return (
-    <group ref={root}>
+    <group ref={root} onPointerDown={onDown} onPointerMove={onMove} onPointerOver={onOver} onPointerOut={onOut}>
       <group ref={tilt}>
         <primitive object={parts.body} />
       </group>
