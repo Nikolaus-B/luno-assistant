@@ -24,7 +24,7 @@ P = dict(
     band_radius=0.90,
     fins=72,
     visor_w=1.30, visor_h=0.62, visor_r=0.26, visor_y=-1.04, visor_depth=0.55, visor_bend=0.32,
-    ring_radius=1.45, ring_width=0.32, ring_thick=0.03,
+    ring_radius=1.45, ring_width=0.32, ring_thick=0.065,
     blades=((95, 292), (-22, 58)),   # arcs in degrees; 0 = right, -90 = front
     ring_tilt=(26, -12),   # x, y degrees
 )
@@ -68,11 +68,33 @@ def empty(name, parent=None):
 
 
 def bevel(o, width, segments=2, angle=30):
+    """Rounded edges with hardened normals: faces stay crisp, edges catch soft highlights."""
+    for p in o.data.polygons:
+        p.use_smooth = True
     m = o.modifiers.new("bevel", "BEVEL")
     m.width = width
     m.segments = segments
     m.limit_method = "ANGLE"
     m.angle_limit = math.radians(angle)
+    m.harden_normals = True
+
+
+def torus(name, R, r, z, material, parent, seg=128, rseg=12):
+    bm = bmesh.new()
+    rows = []
+    for i in range(seg):
+        a = i / seg * math.tau
+        rows.append([bm.verts.new(((R + r * math.cos(b)) * math.cos(a), (R + r * math.cos(b)) * math.sin(a), z + r * math.sin(b)))
+                     for b in (j / rseg * math.tau for j in range(rseg))])
+    for i in range(seg):
+        r0, r1 = rows[i], rows[(i + 1) % seg]
+        for j in range(rseg):
+            bm.faces.new((r0[j], r1[j], r1[(j + 1) % rseg], r0[(j + 1) % rseg]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    o = obj_from_bm(name, bm, material, parent)
+    for p in o.data.polygons:
+        p.use_smooth = True
+    return o
 
 
 def shell(name, keep_above, z, scale_xy, material, parent):
@@ -87,7 +109,7 @@ def shell(name, keep_above, z, scale_xy, material, parent):
     bmesh.ops.holes_fill(bm, edges=cut)
     bmesh.ops.scale(bm, vec=(scale_xy, scale_xy, 1), verts=bm.verts)
     o = obj_from_bm(name, bm, material, parent)
-    bevel(o, 0.012)
+    bevel(o, 0.026, segments=3, angle=5)
     return o
 
 
@@ -102,7 +124,9 @@ def band(material, parent):
         bmesh.ops.scale(bm, vec=(0.022, 0.075, z1 - z0 - 0.03), verts=fin)
         bmesh.ops.translate(bm, vec=(0, r - 0.02, (z0 + z1) / 2), verts=fin)
         bmesh.ops.rotate(bm, verts=fin, cent=(0, 0, 0), matrix=Matrix.Rotation(a, 3, "Z"))
-    return obj_from_bm("Luno_Band", bm, material, parent)
+    o = obj_from_bm("Luno_Band", bm, material, parent)
+    bevel(o, 0.006, segments=1, angle=50)
+    return o
 
 
 def rounded_rect(w, h, r, seg=8):
@@ -127,12 +151,12 @@ def slab(name, w, h, r, y_front, depth, material, parent, bev=0.03):
     ext = bmesh.ops.extrude_face_region(bm, geom=[face])
     moved = [v for v in ext["geom"] if isinstance(v, bmesh.types.BMVert)]
     bmesh.ops.translate(bm, vec=(0, depth, 0), verts=moved)
-    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.y - e.verts[1].co.y) < 1e-6 and abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-6], cuts=12)
+    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.y - e.verts[1].co.y) < 1e-6 and abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-6], cuts=20)
     wrap(bm, P["visor_w"] / 2)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     o = obj_from_bm(name, bm, material, parent)
     if bev:
-        bevel(o, bev, segments=3, angle=60)
+        bevel(o, bev, segments=5, angle=60)
     return o
 
 
@@ -154,18 +178,20 @@ def eyes_plane(material, parent):
 
 
 def blade(name, a0, a1, material, parent):
-    """Flat annulus segment, widest in the middle, tapering to sharp tips."""
+    """Annulus segment with a diamond cross-section: a sharp ridge like a blade, tapering to points."""
     R, W, T = P["ring_radius"], P["ring_width"], P["ring_thick"]
-    n = max(24, int(abs(a1 - a0) / 3))
+    n = max(48, int(abs(a1 - a0) / 1.5))
     bm = bmesh.new()
     rows = []
     for i in range(n + 1):
         u = i / n
         a = math.radians(a0 + (a1 - a0) * u)
-        w = W * (math.sin(math.pi * u) ** 0.7) + 0.004
+        taper = math.sin(math.pi * u)
+        w = W * taper ** 0.7 + 0.004
+        t = T * taper ** 0.5 + 0.002
         c, s = math.cos(a), math.sin(a)
         ring = []
-        for rr, zz in ((R, T / 2), (R - w, T / 2), (R - w, -T / 2), (R, -T / 2)):
+        for rr, zz in ((R, 0), (R - 0.42 * w, t), (R - w, 0), (R - 0.42 * w, -t)):
             ring.append(bm.verts.new((rr * c, rr * s, zz)))
         rows.append(ring)
     for r0, r1 in zip(rows, rows[1:]):
@@ -177,15 +203,17 @@ def blade(name, a0, a1, material, parent):
     o = obj_from_bm(name, bm, material, parent)
     for p in o.data.polygons:
         p.use_smooth = True
+    es = o.modifiers.new("ridges", "EDGE_SPLIT")
+    es.split_angle = math.radians(8)
     return o
 
 
 def light(i, angle_deg, material, parent):
-    R = P["ring_radius"] - 0.03
+    R = P["ring_radius"] - 0.012
     a = math.radians(angle_deg)
     bm = bmesh.new()
     v = bmesh.ops.create_cube(bm, size=1)["verts"]
-    bmesh.ops.scale(bm, vec=(0.018, 0.075, P["ring_thick"] + 0.012), verts=v)
+    bmesh.ops.scale(bm, vec=(0.03, 0.07, 0.026), verts=v)
     bmesh.ops.translate(bm, vec=(R, 0, 0), verts=v)
     bmesh.ops.rotate(bm, verts=v, cent=(0, 0, 0), matrix=Matrix.Rotation(a, 3, "Z"))
     return obj_from_bm(f"Luno_Light_{i}", bm, material, parent)
@@ -194,11 +222,11 @@ def light(i, angle_deg, material, parent):
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     M = dict(
-        shell=mat("Shell", COLORS["shell"], rough=0.5, coat=0.1),
-        band=mat("Band", COLORS["band"], metallic=0.4, rough=0.45),
+        shell=mat("Shell", COLORS["shell"], rough=0.46, coat=0.25),
+        band=mat("Band", COLORS["band"], metallic=0.55, rough=0.38),
         visor=mat("Visor", COLORS["visor"], rough=0.2, coat=0.6),
         glass=mat("Glass", COLORS["glass"], rough=0.05, coat=1.0),
-        metal=mat("Metal", COLORS["metal"], metallic=1.0, rough=0.22),
+        metal=mat("Metal", COLORS["metal"], metallic=1.0, rough=0.18),
         mint=mat("Mint", COLORS["mint"], emission=4.0),
         eyes=mat("Eyes", (0, 0, 0)),
     )
@@ -207,9 +235,19 @@ def build():
     shell("Luno_ShellTop", True, P["split_top"], P["top_overhang"], M["shell"], body)
     shell("Luno_ShellBottom", False, P["split_bottom"], 1.0, M["shell"], body)
     band(M["band"], body)
+    r = P["band_radius"]
+    torus("Luno_TrimTop", r - 0.005, 0.016, P["split_top"] - 0.02, M["metal"], body)
+    torus("Luno_TrimBottom", r - 0.005, 0.016, P["split_bottom"] + 0.02, M["metal"], body)
+    # Hover thruster under the body: dark hatch with a mint glow ring.
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=48, radius1=0.24, radius2=0.26, depth=0.07)
+    bmesh.ops.translate(bm, vec=(0, 0, -0.955), verts=bm.verts)
+    th = obj_from_bm("Luno_Thruster", bm, M["band"], body)
+    bevel(th, 0.012, segments=2, angle=40)
+    torus("Luno_ThrusterGlow", 0.17, 0.013, -0.992, M["mint"], body, seg=64, rseg=8)
     vz = (P["split_top"] + P["split_bottom"]) / 2 + 0.01
-    vis = slab("Luno_Visor", P["visor_w"], P["visor_h"], P["visor_r"], P["visor_y"], P["visor_depth"], M["visor"], body)
-    gl = slab("Luno_Glass", P["visor_w"] * 0.9, P["visor_h"] * 0.84, P["visor_r"] * 0.8, P["visor_y"] - 0.008, 0.02, M["glass"], body, bev=0.006)
+    vis = slab("Luno_Visor", P["visor_w"], P["visor_h"], P["visor_r"], P["visor_y"], P["visor_depth"], M["visor"], body, bev=0.045)
+    gl = slab("Luno_Glass", P["visor_w"] * 0.9, P["visor_h"] * 0.84, P["visor_r"] * 0.8, P["visor_y"] - 0.008, 0.02, M["glass"], body, bev=0.008)
     eyes = eyes_plane(M["eyes"], body)
     for o in (vis, gl, eyes):
         o.location.z = vz
@@ -230,8 +268,23 @@ def stage(preview_dir):
     world = bpy.data.worlds.new("World")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs[0].default_value = (0.86, 0.86, 0.87, 1)
-    world.node_tree.nodes["Background"].inputs[1].default_value = 0.45
+    world.node_tree.nodes["Background"].inputs[1].default_value = 0.3
     scn.world = world
+    # Softboxes: give the metal and glass something to reflect (not exported).
+    soft = bpy.data.materials.new("Softbox")
+    soft.use_nodes = True
+    em = soft.node_tree.nodes.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = 6.0
+    soft.node_tree.links.new(em.outputs[0], soft.node_tree.nodes["Material Output"].inputs[0])
+    for name, loc, rot in (("BoxL", (-3.5, -2.5, 1.5), (0, math.radians(-60), math.radians(-35))),
+                           ("BoxR", (3.8, -1.5, 2.5), (0, math.radians(60), math.radians(25))),
+                           ("BoxTop", (0, 0, 4.5), (0, 0, 0))):
+        bm = bmesh.new()
+        bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=1.6)
+        o = obj_from_bm(name, bm, soft)
+        o.location, o.rotation_euler = loc, rot
+        o.visible_camera = False
+    scn.view_settings.look = "AgX - Medium High Contrast" if "AgX" in scn.view_settings.view_transform else "None"
     for name, loc, energy, size in (("Key", (3, -4, 4), 260, 4), ("Fill", (-4, -2, 1), 70, 5), ("Rim", (0, 4, 3), 160, 3)):
         ld = bpy.data.lights.new(name, "AREA")
         ld.energy = energy
