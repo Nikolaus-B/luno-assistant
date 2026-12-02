@@ -6,6 +6,7 @@
 import { Canvas, useFrame, useLoader, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as THREE from 'three';
 import { luno } from '@/lib/luno';
 import { sfx } from '@/lib/sound';
@@ -13,8 +14,9 @@ import type { Mood } from '@/lib/flow';
 
 const MINT = new THREE.Color('#93d9bb');
 const WARN = new THREE.Color('#ff8a7a');
-const LINE = new THREE.Color('#3f9a78'); // darker mint: 1px lines must survive a light background
 const { damp, clamp, smoothstep } = THREE.MathUtils;
+const ease = (x: number) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const easeInOut = (x: number) => smoothstep(x, 0, 1);
 
 // Eye shapes: [dot, wide, arc, x, loading, wink, sleepy]
 const N_SHAPES = 7;
@@ -59,7 +61,7 @@ function Environment() {
   // Built synchronously, before the model shows, so the first visible frame already has reflections.
   const env = useMemo(() => {
     const room = new THREE.Scene();
-    room.background = new THREE.Color('#1e2024');
+    room.background = new THREE.Color('#6f747b');
     const box = (w: number, h: number, pos: [number, number, number], color: string, k: number) => {
       const m = new THREE.Mesh(
         new THREE.PlaneGeometry(w, h),
@@ -96,124 +98,13 @@ function Environment() {
   return null;
 }
 
-/** Faint connected-dot network behind Luno: draws in from the centre, breathes, and carries pulses. */
-function Constellation() {
-  const { geo, mat, points } = useMemo(() => {
-    let seed = 7;
-    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    const bands = [1.25, 1.75, 2.25];
-    const nodes: { p: THREE.Vector3; band: number }[] = [];
-    bands.forEach((r, b) => {
-      const n = 10 + b * 3;
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + rand() * 0.4;
-        const rr = r * (0.9 + rand() * 0.2);
-        nodes.push({ p: new THREE.Vector3(Math.cos(a) * rr * 1.25, Math.sin(a) * rr * 0.85, -1.4 - rand() * 0.3), band: b });
-      }
-    });
-    const key = new Set<string>();
-    const edges: [number, number][] = [];
-    const add = (i: number, j: number) => {
-      const k = i < j ? `${i}-${j}` : `${j}-${i}`;
-      if (i !== j && !key.has(k)) {
-        key.add(k);
-        edges.push([i, j]);
-      }
-    };
-    nodes.forEach((n, i) => {
-      const near = nodes
-        .map((m, j) => ({ j, d: n.p.distanceTo(m.p), same: m.band === n.band }))
-        .filter((x) => x.j !== i)
-        .sort((a, b) => a.d - b.d);
-      near.filter((x) => x.same).slice(0, 2).forEach((x) => add(i, x.j));
-      const other = near.find((x) => !x.same);
-      if (other && rand() < 0.6) add(i, other.j);
-    });
-    const maxR = 2.6;
-    const pos: number[] = [], along: number[] = [], start: number[] = [], phase: number[] = [];
-    for (const [i, j] of edges) {
-      let [a, b] = [nodes[i].p, nodes[j].p];
-      if (a.length() > b.length()) [a, b] = [b, a]; // lines grow outward, like an echo
-      const s = (a.length() / maxR) * 0.8;
-      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      along.push(0, 1);
-      start.push(s, s);
-      phase.push(a.length() / maxR, b.length() / maxR);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 1));
-    geo.setAttribute('aStart', new THREE.Float32BufferAttribute(start, 1));
-    geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(phase, 1));
-    const mat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: { uDraw: { value: 0 }, uTime: { value: 0 }, uWave: { value: -1 }, uColor: { value: LINE } },
-      vertexShader: `
-        attribute float aAlong; attribute float aStart; attribute float aPhase;
-        varying float vAlong; varying float vStart; varying float vPhase; varying float vR;
-        void main() {
-          vAlong = aAlong; vStart = aStart; vPhase = aPhase; vR = length(position.xy);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        uniform float uDraw; uniform float uTime; uniform float uWave; uniform vec3 uColor;
-        varying float vAlong; varying float vStart; varying float vPhase; varying float vR;
-        void main() {
-          float grow = clamp((uDraw - vStart) / 0.2, 0.0, 1.0);
-          if (vAlong > grow) discard;
-          float a = 0.16 * (0.85 + 0.15 * sin(uTime * 1.5));
-          a += 0.35 * exp(-pow((vPhase - fract(uTime * 0.08)) * 14.0, 2.0));
-          if (uWave >= 0.0) a += 0.55 * exp(-pow((vPhase - uWave) * 10.0, 2.0));
-          a *= smoothstep(3.0, 2.0, vR);
-          gl_FragColor = vec4(uColor, a);
-        }`,
-    });
-    const pgeo = new THREE.BufferGeometry().setFromPoints(nodes.map((n) => n.p));
-    const points = new THREE.Points(pgeo, new THREE.PointsMaterial({ color: LINE, size: 3, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false }));
-    return { geo, mat, points };
-  }, []);
-  useEffect(() => () => {
-    geo.dispose();
-    mat.dispose();
-    points.geometry.dispose();
-    (points.material as THREE.Material).dispose();
-  }, [geo, mat, points]);
-
-  const lines = useRef<THREE.LineSegments>(null!);
-  const waveSeen = useRef(0);
-  const waveAt = useRef(-10);
-  useFrame((state, dt) => {
-    const t = state.clock.elapsedTime;
-    const it = luno.introAt ? (performance.now() - luno.introAt) / 1000 : 0;
-    const draw = luno.reducedMotion ? 1 : clamp((it - 0.3) / 1.2, 0, 1);
-    mat.uniforms.uDraw.value = 1 - Math.pow(1 - draw, 3); // ease-out
-    mat.uniforms.uTime.value = luno.reducedMotion ? 0 : t;
-    if (luno.waveAt !== waveSeen.current) {
-      waveSeen.current = luno.waveAt;
-      waveAt.current = t;
-    }
-    const w = (t - waveAt.current) / 1.4;
-    mat.uniforms.uWave.value = !luno.reducedMotion && w < 1.2 ? w : -1;
-    (points.material as THREE.PointsMaterial).opacity = 0.35 * mat.uniforms.uDraw.value;
-    // A hint of parallax with the gaze.
-    lines.current.parent!.rotation.y = damp(lines.current.parent!.rotation.y, luno.look.x * 0.04, 3, dt);
-  });
-  return (
-    <group rotation={[-0.19, 0, 0]}>
-      <lineSegments ref={lines} geometry={geo} material={mat} />
-      <primitive object={points} />
-    </group>
-  );
-}
-
 function Robot({ onReady }: { onReady: () => void }) {
   const root = useRef<THREE.Group>(null!);
   const tilt = useRef<THREE.Group>(null!);
   const ring = useRef<THREE.Group>(null!);
   const shadow = useRef<THREE.Mesh>(null!);
   const pool = useRef<THREE.Mesh>(null!);
-  const gltf = useLoader(GLTFLoader, '/luno.glb');
+  const gltf = useLoader(GLTFLoader, '/luno.glb', (l) => l.setMeshoptDecoder(MeshoptDecoder));
 
   // Eyes are drawn on a small canvas; redrawn at most 30 times a second and only when something changed.
   const eyes = useMemo(() => {
@@ -268,6 +159,14 @@ function Robot({ onReady }: { onReady: () => void }) {
   }, [eyes, mats]);
 
   const parts = useMemo(() => {
+    gltf.scene.traverse((o) => {
+      // Upgrade shell materials to physical once, so iridescence is available.
+      if (o instanceof THREE.Mesh && /^Luno_Shell/.test(o.name) && !(o.material instanceof THREE.MeshPhysicalMaterial)) {
+        const old = o.material as THREE.MeshStandardMaterial;
+        o.material = new THREE.MeshPhysicalMaterial({ vertexColors: old.vertexColors });
+        old.dispose();
+      }
+    });
     const node = (n: string) => {
       const o = gltf.scene.getObjectByName(n);
       if (!o) throw new Error(`luno.glb is missing node ${n}`);
@@ -283,7 +182,7 @@ function Robot({ onReady }: { onReady: () => void }) {
       const mesh = o as THREE.Mesh;
       mesh.geometry.computeBoundingBox();
       mesh.geometry.boundingBox!.getCenter(sp.position);
-      sp.scale.setScalar(size);
+      sp.scale.setScalar(size / o.scale.x); // meshopt quantization scales mesh nodes; keep the halo size
       sp.raycast = () => {}; // halos must not swallow taps
       o.add(sp);
       mats.sprites.push(sp);
@@ -296,6 +195,17 @@ function Robot({ onReady }: { onReady: () => void }) {
     for (const n of ['Luno_Glow_0', 'Luno_Glow_1', 'Luno_ThrusterGlow']) (node(n) as THREE.Mesh).material = mats.rail;
     addHalo(node('Luno_ThrusterGlow'), 0.7);
     (node('Luno_SeamGlow') as THREE.Mesh).material = mats.seam;
+    // Pearl-white shell: clearcoat plus a faint thin-film shimmer that shifts with the viewing angle.
+    for (const n of ['Luno_ShellTop', 'Luno_ShellBottom']) {
+      const m = (node(n) as THREE.Mesh).material as THREE.MeshPhysicalMaterial;
+      Object.assign(m, { roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06, iridescence: 0.45, iridescenceIOR: 1.35 });
+      m.iridescenceThicknessRange = [120, 420];
+      m.color.set('#f4f3f0');
+      m.needsUpdate = true;
+    }
+    // Softer reflections on the glass so the studio strips don't wash out an eye.
+    const glass = (node('Luno_Glass') as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    glass.envMapIntensity = 0.45;
     const cap = node('Luno_ShellTop');
     return { body: node('Luno_Body'), ring: node('Luno_Ring'), spin: node('Luno_RingSpin'), cap, capY: cap.position.y, band: node('Luno_Band') };
   }, [gltf, mats]);
@@ -306,15 +216,23 @@ function Robot({ onReady }: { onReady: () => void }) {
   useEffect(() => {
     let alive = true;
     let id = 0;
-    gl.compileAsync(scene, camera)
-      .catch(() => {})
-      .then(() => {
-        if (!alive) return;
-        setFrameloop('always');
-        id = requestAnimationFrame(() => requestAnimationFrame(onReady));
-      });
+    const start = () => {
+      if (!alive) return;
+      alive = false;
+      setFrameloop('always');
+      id = requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          luno.introAt = performance.now(); // the entrance starts the moment the 3D appears
+          onReady();
+        }),
+      );
+    };
+    gl.compileAsync(scene, camera).catch(() => {}).then(start);
+    const fallback = setTimeout(start, 1200); // never wait longer than this
+    const cleanup = () => clearTimeout(fallback);
     return () => {
       alive = false;
+      cleanup();
       cancelAnimationFrame(id);
     };
   }, [gl, scene, camera, setFrameloop, onReady]);
@@ -426,17 +344,29 @@ function Robot({ onReady }: { onReady: () => void }) {
     const mood = st.mood;
     st.think = damp(st.think, mood === 'thinking' ? 1 : 0, 5, dt);
 
-    // Entrance (timed from the CSS rise): a wake-up blink, then eye contact with the visitor.
+    // Entrance, from the moment the 3D appears: eyes closed, a small dip, rise with overshoot while the
+    // blades spin up, eyes open, a glance down and aside, then eye contact with the visitor, settle.
     const it = luno.introAt ? (performance.now() - luno.introAt) / 1000 : -1;
-    if (luno.introAt !== st.introSeen && it > 0.15) {
+    const intro = !rm && it >= 0 && it < 1.6;
+    if (luno.introAt !== st.introSeen && it >= 0) {
       st.introSeen = luno.introAt;
-      st.blinkStart = t;
-      st.swapped = true;
+      if (!rm) st.spinBoost = 7;
     }
-    const intro = !rm && it >= 0 && it < 1.5;
-    const lookTX = intro ? (it < 0.45 ? -0.35 : 0) : luno.look.x;
-    const lookTY = intro ? (it < 0.45 ? 0.3 : 0) : luno.look.y;
-    if (intro && it > 0.45 && it < 1.0 && !st.react) react('glance');
+    let introY = 0, introS = 1, eyesClosed = false;
+    if (intro) {
+      if (it < 0.25) {
+        introY = -0.12 * ease(it / 0.25);
+        introS = 1 - 0.03 * ease(it / 0.25);
+      } else if (it < 0.8) {
+        const u = ease((it - 0.25) / 0.55);
+        introY = -0.12 + 0.24 * u;
+        introS = 0.97 + 0.03 * u;
+      } else introY = 0.12 * (1 - easeInOut((it - 0.8) / 0.5));
+      eyesClosed = it < 0.4;
+      if (it > 0.75 && it < 1.25 && !st.react) react('glance');
+    }
+    const lookTX = intro ? (it < 0.75 ? -0.3 : 0) : luno.look.x;
+    const lookTY = intro ? (it < 0.75 ? 0.2 : 0) : luno.look.y;
 
     st.lookX = damp(st.lookX, lookTX, intro ? 9 : 6, dt);
     st.lookY = damp(st.lookY, lookTY, intro ? 9 : 6, dt);
@@ -464,10 +394,10 @@ function Robot({ onReady }: { onReady: () => void }) {
     st.hopY += st.hopV * dt;
     st.sqV += (-300 * st.sq - 18 * st.sqV) * dt;
     st.sq += st.sqV * dt;
-    const y = bob + Math.max(0, st.hopY);
+    const y = bob + Math.max(0, st.hopY) + introY;
     st.pos.set(damp(st.pos.x, ox, 14, dt), y, damp(st.pos.z, oz, 14, dt));
     root.current.position.copy(st.pos);
-    st.base = damp(st.base, scale, 12, dt);
+    st.base = damp(st.base, scale * introS, 12, dt);
     const sy = 1 + st.sq * 0.08, sx = 1 - st.sq * 0.05;
     root.current.scale.set(st.base * sx, st.base * sy, st.base * sx);
 
@@ -479,7 +409,7 @@ function Robot({ onReady }: { onReady: () => void }) {
 
     const lean = mood === 'listening' ? 1 : mood === 'thinking' ? -0.4 : 0;
     tilt.current.rotation.y = damp(tilt.current.rotation.y, st.lookX * 0.32, 5, dt);
-    tilt.current.rotation.x = damp(tilt.current.rotation.x, st.lookY * 0.25 + lean * 0.06, 5, dt);
+    tilt.current.rotation.x = damp(tilt.current.rotation.x, -0.17 + st.lookY * 0.25 + lean * 0.06, 5, dt);
     const shiver = !rm && st.react === 'tickle' ? Math.sin(t * 60) * 0.03 * (1 - (t - st.reactAt) / REACT_TIME.tickle) : 0;
     tilt.current.rotation.z = damp(tilt.current.rotation.z, rm ? 0 : Math.sin(t * 0.7) * 0.03 - st.lookX * 0.05, 4, dt);
     parts.body.rotation.y = shiver * 0.3; // applied on the child so it doesn't feed back into the damping
@@ -550,7 +480,9 @@ function Robot({ onReady }: { onReady: () => void }) {
       if (b >= 1) st.blinkStart = t;
       st.nextBlink = t + 3 + Math.random() * 3;
     }
-    const blink = rm || b >= 1 ? 1 : Math.max(0.08, Math.abs(b * 2 - 1));
+    let blink = rm || b >= 1 ? 1 : Math.max(0.08, Math.abs(b * 2 - 1));
+    if (eyesClosed) blink = 0.08;
+    else if (intro && it < 0.55) blink = Math.max(0.08, (it - 0.4) / 0.15); // eyes open slowly
     drawEyes(st, t, rm, blink);
   });
 
@@ -692,7 +624,6 @@ export default function LunoScene({ onReady }: { onReady: () => void }) {
       <Environment />
       <directionalLight position={[2.5, 4, 3.5]} intensity={1.4} color="#fff4e8" />
       <directionalLight position={[-3, 2, -4]} intensity={1.6} />
-      <Constellation />
       <Suspense fallback={null}>
         <Robot onReady={onReady} />
       </Suspense>

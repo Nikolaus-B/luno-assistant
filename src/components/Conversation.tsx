@@ -122,7 +122,6 @@ export default function Conversation() {
       if (away < 2 * 60e3 || Date.now() - lastReaction < 10 * 60e3) return;
       lastReaction = Date.now();
       setTimeout(() => {
-        luno.waveAt = Date.now();
         if (away >= 30 * 60e3 || luno.sleepy) {
           setWake((w) => w + 1);
           luno.winkAt = Date.now();
@@ -248,7 +247,6 @@ export default function Conversation() {
         sfx.pop();
         mood$('happy');
         if (step.field === 'name' && !wasEditing) luno.winkAt = Date.now(); // a wink right after learning the name
-        if (raw === 'send') luno.waveAt = Date.now();
         later(() => luno.mood === 'happy' && mood$(luno.reducedMotion ? 'idle' : 'speaking'), 900);
       },
       rm ? 120 : 600,

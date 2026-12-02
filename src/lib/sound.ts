@@ -52,7 +52,7 @@ function blip(from: number, to: number, dur: number, gain: number, type: Oscilla
 }
 
 export const sfx = {
-  tick: () => blip(1900 + Math.random() * 300, 1500, 0.025, 0.018, 'triangle'),
+  tick: () => blip(1900 + Math.random() * 300, 1500, 0.03, 0.028, 'triangle'),
   pop: () => blip(520, 980, 0.12, 0.06),
   bonk: () => blip(220, 110, 0.16, 0.07, 'triangle'),
   select: () => blip(760, 900, 0.06, 0.035),

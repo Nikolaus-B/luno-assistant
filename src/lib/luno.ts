@@ -13,9 +13,7 @@ export const luno = {
   winkAt: 0,
   /** Bump for a quick "oh, you're back" glance. */
   glanceAt: 0,
-  /** Bump to send a pulse through the background lines. */
-  waveAt: 0,
-  /** performance.now() when the entrance rise started (0 = not yet). */
+  /** performance.now() when the 3D appeared and the entrance started (0 = not yet). */
   introAt: 0,
   /** True after a long pause: sleepy eyes, slow hover, dim lights. */
   sleepy: false,

@@ -10,6 +10,7 @@ Node names are a contract with src/components/LunoScene.tsx:
 """
 import math
 import os
+import random
 import sys
 
 import bmesh
@@ -17,19 +18,19 @@ import bpy
 from mathutils import Matrix, Vector
 
 P = dict(
-    facets=2,              # icosphere subdivisions: 1 = chunky, 2 = reference look
+    facet_points=96, facet_drop=0.22, facet_merge=7, facet_seed=5,  # irregular shell panels
     split_top=0.20,        # top shell starts here (z)
     split_bottom=-0.30,    # bottom shell ends here (z)
-    top_overhang=1.035,    # top shell slightly wider: a "brow" over the visor
+    top_overhang=1.06,    # top shell slightly wider: a "brow" over the visor
     band_radius=0.90,
     fins=60,
-    visor_w=1.30, visor_h=0.62, visor_r=0.26, visor_y=-1.04, visor_depth=0.55, visor_bend=0.32,
+    visor_w=1.30, visor_h=0.62, visor_r=0.26, visor_y=-0.99, visor_depth=0.5, visor_bend=0.32,
     ring_radius=1.45, ring_width=0.32, ring_thick=0.065,
     blades=((95, 292), (-22, 58)),   # arcs in degrees; 0 = right, -90 = front
     ring_tilt=(26, -12),   # x, y degrees
 )
 
-COLORS = dict(shell=(0.694, 0.571, 0.423), band=(0.035, 0.035, 0.038), visor=(0.015, 0.015, 0.017),
+COLORS = dict(shell=(0.86, 0.855, 0.83), band=(0.035, 0.035, 0.038), visor=(0.015, 0.015, 0.017),
               glass=(0.004, 0.006, 0.006), metal=(0.91, 0.92, 0.92), mint=(0.29, 0.69, 0.50))
 
 
@@ -99,11 +100,34 @@ def torus(name, R, r, z, material, parent, seg=128, rseg=12):
     return o
 
 
+def facet_ball(bm):
+    """Irregular faceted ball: convex hull of jittered, thinned points on a sphere, then near-flat
+    neighbours merged. Panels come out in mixed sizes and shapes, like the reference (not an icosphere)."""
+    rnd = random.Random(P["facet_seed"])
+    n = P["facet_points"]
+    pts = []
+    for i in range(n):
+        y = 1 - 2 * (i + 0.5) / n
+        r = math.sqrt(1 - y * y)
+        a = i * math.pi * (3 - math.sqrt(5)) + rnd.uniform(-0.35, 0.35)
+        x, z = r * math.cos(a), r * math.sin(a)
+        if x < 0:
+            continue  # build the right half only, then mirror: irregular but symmetric, like a designed shell
+        if rnd.random() < P["facet_drop"] and abs(y) < 0.85:
+            continue  # gaps make some panels much bigger than others
+        pts.append(Vector((x, z, y)).normalized())
+    pts += [Vector((-v.x, v.y, v.z)) for v in pts if v.x > 0.02]
+    pts += [Vector((0, 0, 1)), Vector((0, 0, -1))]  # flat-ish crown and base instead of a spike
+    for v in pts:
+        bm.verts.new(v)
+    bmesh.ops.convex_hull(bm, input=bm.verts[:])
+    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(P["facet_merge"]), verts=bm.verts[:], edges=bm.edges[:])
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 5])  # keep panels mostly 3-5 sided
+
+
 def shell(name, keep_above, z, scale_xy, material, parent):
     bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=P["facets"], radius=1.0)
-    # Rotate so a vertex is not dead-centre on the front: facets read better.
-    bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(18), 3, "Z"))
+    facet_ball(bm)
     geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
     res = bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, z), plane_no=(0, 0, 1),
                                  clear_inner=keep_above, clear_outer=not keep_above)
@@ -288,7 +312,7 @@ def light(i, angle_deg, material, parent):
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     M = dict(
-        shell=mat("Shell", COLORS["shell"], rough=0.42, coat=0.6, coat_rough=0.14),
+        shell=mat("Shell", COLORS["shell"], rough=0.32, coat=1.0, coat_rough=0.08),
         band=mat("Band", COLORS["band"], metallic=0.0, rough=0.42),
         visor=mat("Visor", COLORS["visor"], rough=0.2, coat=0.6),
         glass=mat("Glass", COLORS["glass"], rough=0.05, coat=1.0),
@@ -463,5 +487,5 @@ if __name__ == "__main__":
     if previews:
         stage(previews)
         print(f"LUNO: previews in {previews}")
-        poster(os.path.join(os.path.dirname(out), "luno-poster.webp"))
+        poster("public/luno-poster.webp")
         print("LUNO: poster written")

@@ -18,7 +18,7 @@ Bounded list. Work goes in one PR per round (owner's call, 2026-12-03), with the
 
 ### P1 — look (model + lighting)
 - [x] Studio environment from emissive softbox planes (PMREM) instead of RoomEnvironment; key + rim light.
-- [x] Warm beige shell `#D9C7AE` with clearcoat; dielectric dark band; glossier glass; brighter trims; back-face culling.
+- [x] Shell: owner wants white, slightly iridescent, irregular panels (not beige, not uniform) — pearl `#f4f3f0` + thin-film, convex-hull facets mirrored left/right; dielectric dark band; glossier glass; brighter trims; back-face culling.
 - [x] Poster rendered with Khronos PBR Neutral to match three.js Neutral tone mapping.
 - [x] Camera slightly above (3/4 view) so facets and the thruster read; match poster camera.
 - [x] Thruster: mint light cone, soft ground shadow + mint glow (point light dropped: it cost shader compile time on phones).
@@ -28,8 +28,8 @@ Bounded list. Work goes in one PR per round (owner's call, 2026-12-03), with the
 - [ ] Screws on the thruster plate, a status pip, visor inset seam; blade UVs + anisotropic brushed metal.
 
 ### P1 — motion
-- [x] Entrance (0–2.5 s): parked poster → anticipation dip → rise with overshoot → eyes on → notice → look at visitor → settle; returning visitors get a shorter one.
-- [x] Background constellation (LineSegments in the same canvas, ~36 nodes, draw-in from Luno, breathing + travelling pulse) replacing the static orbit circles.
+- [x] Entrance runs in 3D the moment the model appears (the CSS version finished before the 3D was visible): eyes closed → dip → rise with overshoot, blades spin up → eyes open → glance aside → eye contact → settle.
+- [x] Background network: crisp SVG hairlines + dots (the WebGL 1px lines looked blurry), draw-in from Luno, breathing, travelling signals.
 - [x] Blink through mood changes instead of cross-fading eye shapes; route thinking effects through one damped weight; smoothstep the happy orbit; spring-based boop.
 - [x] Eye canvas redraw capped at 30 Hz, no per-frame allocations; `React.memo(Luno)`; dpr cap 1.5.
 - [x] Reduced motion: dizzy spin, chase and seam pulse also respect it.
@@ -50,7 +50,7 @@ Bounded list. Work goes in one PR per round (owner's call, 2026-12-03), with the
 ### Open questions for the owner
 - Portfolio path: none yet (owner, 2026-12-03).
 - Real sending: not needed while testing locally (owner, 2026-12-03).
-- Meshopt compression: waiting for the owner's OK; plan is the 3 minimal packages (`@gltf-transform/core`, `@gltf-transform/functions`, `meshoptimizer`) as pinned devDependencies, not the CLI with 21 deps.
+- Meshopt compression: done (owner OK 2026-12-03) with pinned devDependencies, `npm run model` builds and compresses (453 KB → 164 KB).
 
 ## Earlier
 

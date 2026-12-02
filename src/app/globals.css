@@ -82,22 +82,40 @@ button { cursor: pointer; }
 .robot { aspect-ratio: 1; width: 100%; max-width: 600px; justify-self: center; }
 .luno { position: relative; width: 100%; height: 100%; contain: layout; }
 .luno-poster, .luno-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.luno-canvas, .luno-poster { z-index: 1; }
 /* Canvas fades in first; the poster leaves only once the 3D is fully visible (no double image). */
 .luno-canvas { opacity: 0; transition: opacity 0.3s var(--ease-out); }
 .luno-poster { transition: opacity 0.2s linear 0.3s; }
 .luno[data-ready='true'] .luno-canvas { opacity: 1; }
 .luno[data-ready='true'] .luno-poster { opacity: 0; }
 
-/* Entrance: parked a little low, a small dip, rise with overshoot, settle. Transform only, so the
-   poster still counts as LCP and nothing shifts. Returning visitors get a shorter hold. */
-.luno { animation: luno-rise 1.1s var(--ease-out) 1s both; }
-.luno[data-intro='short'] { animation-delay: 0.6s; }
-@keyframes luno-rise {
-  0% { transform: translateY(3%) scale(0.985); }
-  10% { transform: translateY(3.5%) scale(0.985); animation-timing-function: var(--ease-out); }
-  55% { transform: translateY(-0.6%) scale(1); animation-timing-function: var(--ease-in-out); }
-  100% { transform: none; }
+/* Background network: crisp hairlines in mint. Draws in when the 3D appears (or at once without WebGL). */
+.luno-net { position: absolute; inset: -8%; width: 116%; height: 116%; overflow: visible; pointer-events: none; }
+.net-lines line, .net-signals line { fill: none; stroke-linecap: round; }
+/* Widths are in viewBox units (200 units ≈ the robot box), so pathLength-based dashes stay exact. */
+.net-lines line {
+  stroke: #7cc6a7; stroke-opacity: 0.6; stroke-width: 0.35;
+  stroke-dasharray: 1; stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.9s var(--ease-out);
 }
+.net-dots circle { fill: #5fb592; opacity: 0; transition: opacity 0.5s var(--ease-out); }
+.luno[data-ready='true'] .net-lines line, .luno[data-webgl='false'] .net-lines line { stroke-dashoffset: 0; }
+.luno[data-ready='true'] .net-dots circle, .luno[data-webgl='false'] .net-dots circle { opacity: 0.8; }
+/* Signals: a short bright dash travelling outward along a few lines, now and then. */
+.net-signals line {
+  stroke: var(--mint-ink); stroke-width: 0.6; stroke-opacity: 0;
+  stroke-dasharray: 0.12 1; stroke-dashoffset: 0.12;
+}
+.luno[data-ready='true'] .net-signals line { animation: signal 7.5s linear infinite; }
+@keyframes signal {
+  0% { stroke-dashoffset: 0.12; stroke-opacity: 0; }
+  4% { stroke-opacity: 0.9; }
+  16% { stroke-dashoffset: -1; stroke-opacity: 0.9; }
+  17%, 100% { stroke-dashoffset: -1; stroke-opacity: 0; }
+}
+/* The whole network breathes very slightly with Luno's hover. */
+.luno[data-ready='true'] .luno-net { animation: breathe 4.2s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: 0.72; } }
 
 /* Echo ripples while Luno speaks: transform + opacity only. */
 .luno-echo { position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s var(--ease-out); pointer-events: none; }
@@ -290,5 +308,6 @@ button { cursor: pointer; }
   *, *::before, *::after { animation: none !important; }
   .answer, .answer[data-show='true'], .note { transform: none !important; transition: opacity 0.2s !important; }
   .luno-echo { display: none; }
-  .luno { animation: none; }
+  .net-lines line { stroke-dashoffset: 0; transition: none; }
+  .net-dots circle { opacity: 0.8; transition: none; }
 }
