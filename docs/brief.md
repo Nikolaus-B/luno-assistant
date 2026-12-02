@@ -1,11 +1,11 @@
-# Brief — Senya's robot assistant site
+# Brief — Luno, Senya's robot assistant site
 
 Everything in this repo is in English (code, docs, commits, PRs).
 
 ## Goal
-A highly polished, modern website where a robot assistant — Senya's helper — answers visitors' and clients' messages on Senya's behalf and runs the site.
+A highly polished, modern website where a robot assistant named **Luno** — Senya's helper — answers visitors' and clients' messages on Senya's behalf and runs the site.
 Interaction inspiration only: a conversational brief instead of a form (typewriter text, quick-reply chips, one field per step, the character reacting to each answer, a sound toggle), as on Locomotive's L.I.S.A. Do not copy their character, branding or layout.
-Our character: a small hovering/orbiting robot made in Blender (via a Blender MCP). Quality bar: smooth, no jank or layout shift, 60 fps, great on mobile, tasteful animation everywhere.
+Our character: **Luno**, a small robot made in Blender (via a Blender MCP). The name is the idea: it circles Senya like a moon (luna) and answers for him like an echo — orbit and echo motifs suit its animations. Quality bar: smooth, no jank or layout shift, 60 fps, great on mobile, tasteful animation everywhere.
 
 ## Steps
 1. Reference: the assistant is described in the owner's Notion. Read that page once and save everything useful to `docs/reference.md` (persona, tone, what it answers, flows). Never read Notion again — the repo file is the source.
