@@ -1,0 +1,17 @@
+# Backlog
+
+Bounded list. After the owner reviews v0, items go in small PRs, each with the checklist below.
+
+## Next
+- [ ] Blender model from the owner's reference sheet: `scripts/blender/luno.py` → `public/luno.glb` + poster render; swap into `LunoScene`.
+- [ ] Mobile TBT: first shader compile is one ~0.7 s task under Lighthouse's 4x CPU throttle + software WebGL. Try `gl.compileAsync` / warm-up behind the poster.
+- [ ] Real-device check: 60 fps on a mid phone (iPhone 12 / Pixel 6 class) with the performance overlay.
+- [ ] Eyes follow the exact caret position (now estimated from text length).
+- [ ] Sleep easter egg after 60 s idle (ring dims, eyes close).
+- [ ] Real sending (needs a backend decision; no third-party sign-ups without the owner).
+
+## PR checklist
+- Performance: Lighthouse mobile + desktop numbers, no new long tasks.
+- Accessibility: keyboard-only pass, screen-reader labels, contrast.
+- Mobile: 375 px screenshot, no horizontal scroll, keyboard does not cover the field.
+- Animation smoothness: transform/opacity only, reduced-motion respected.

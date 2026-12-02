@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "luno-prod", "runtimeExecutable": "npm", "runtimeArgs": ["run", "start", "--", "-p", "3217"], "port": 3217 },
+    { "name": "luno-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "-p", "3218"], "port": 3218 }
+  ]
+}

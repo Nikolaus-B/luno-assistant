@@ -1,0 +1,16 @@
+import type { Mood } from './flow';
+
+// Shared mutable state read by the 3D scene every frame. A plain object, not React state,
+// so typing and pointer moves never re-render the canvas.
+export const luno = {
+  mood: 'idle' as Mood,
+  /** Where Luno looks, -1..1 on each axis (screen space, y down). */
+  look: { x: 0, y: 0 },
+  /** Bumped on each typed character, so eyes can flick toward the caret. */
+  keystrokes: 0,
+  reducedMotion: false,
+};
+
+export function setMood(m: Mood) {
+  luno.mood = m;
+}
