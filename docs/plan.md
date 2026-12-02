@@ -82,7 +82,7 @@ All transitions are blended (damped springs), never snapped.
 
 ## 8. Blender (decided: headless scripts, no MCP)
 - Blender 5.3 runs headless: `/Applications/Blender.app/Contents/MacOS/Blender --background --python scripts/blender/luno.py`.
-- The script builds the model, exports `public/luno.glb` and renders preview PNGs; previews are checked and the script is refined. The model lives as code in the repo, so every change is reviewable in a PR.
+- The script builds the model, exports `public/luno.glb`, renders preview PNGs and `public/luno-poster.webp` from the exact site camera; previews are checked and the script is refined. Rebuild: `Blender --background --factory-startup --python scripts/blender/luno.py -- public/luno.glb <preview_dir>`. The model lives as code in the repo, so every change is reviewable in a PR.
 - Until the reference sheet arrives, v0 uses a placeholder Luno from three.js primitives (sphere + visor + torus ring + canvas eyes) with the same states and API, so swapping in the GLB changes one component.
 
 ## 9. Skills

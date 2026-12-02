@@ -1,9 +1,10 @@
 'use client';
 
-// Placeholder Luno from primitives. shortcut: swap the meshes for public/luno.glb once the Blender model exists;
-// the animation code below only needs the same node names (body, visor, ring, lights, eyes).
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+// Luno from public/luno.glb (built by scripts/blender/luno.py). Node names are the contract:
+// Luno_Body, Luno_Eyes, Luno_Ring > Luno_RingSpin, Luno_Light_0..2.
+import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
+import { Suspense, useEffect, useMemo, useRef } from 'react';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { luno } from '@/lib/luno';
@@ -22,21 +23,6 @@ const SHAPES: Record<Mood, number[]> = {
   happy: [0, 0, 1, 0, 0],
   error: [0, 0, 0, 1, 0],
 };
-
-function roundedRect(w: number, h: number, r: number) {
-  const s = new THREE.Shape();
-  const x = -w / 2, y = -h / 2;
-  s.moveTo(x + r, y);
-  s.lineTo(x + w - r, y);
-  s.quadraticCurveTo(x + w, y, x + w, y + r);
-  s.lineTo(x + w, y + h - r);
-  s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  s.lineTo(x + r, y + h);
-  s.quadraticCurveTo(x, y + h, x, y + h - r);
-  s.lineTo(x, y + r);
-  s.quadraticCurveTo(x, y, x + r, y);
-  return s;
-}
 
 function Environment() {
   const { gl, scene } = useThree();
@@ -59,11 +45,11 @@ function Environment() {
   return null;
 }
 
-function Robot() {
+function Robot({ onReady }: { onReady: () => void }) {
   const root = useRef<THREE.Group>(null!);
   const tilt = useRef<THREE.Group>(null!);
   const ring = useRef<THREE.Group>(null!);
-  const lights = useRef<THREE.Group>(null!);
+  const gltf = useLoader(GLTFLoader, '/luno.glb');
 
   // Eyes are drawn on a small canvas and only re-uploaded when they change.
   const eyes = useMemo(() => {
@@ -72,23 +58,34 @@ function Robot() {
     canvas.height = 256;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false; // glTF UV convention
     return { canvas, ctx: canvas.getContext('2d')!, tex, last: '' };
   }, []);
   useEffect(() => () => eyes.tex.dispose(), [eyes]);
-
-  const geo = useMemo(() => {
-    const frame = new THREE.ExtrudeGeometry(roundedRect(1.12, 0.8, 0.26), {
-      depth: 0.3, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 4, curveSegments: 16,
-    });
-    const screen = new THREE.ShapeGeometry(roundedRect(0.94, 0.62, 0.18), 16);
-    return { frame, screen };
-  }, []);
-  useEffect(() => () => { geo.frame.dispose(); geo.screen.dispose(); }, [geo]);
 
   const lightMats = useMemo(
     () => [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: MINT.clone(), toneMapped: false })),
     [],
   );
+
+  const parts = useMemo(() => {
+    const node = (n: string) => {
+      const o = gltf.scene.getObjectByName(n);
+      if (!o) throw new Error(`luno.glb is missing node ${n}`);
+      return o;
+    };
+    (node('Luno_Eyes') as THREE.Mesh).material = new THREE.MeshBasicMaterial({
+      map: eyes.tex, transparent: true, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    lightMats.forEach((m, i) => ((node(`Luno_Light_${i}`) as THREE.Mesh).material = m));
+    return { body: node('Luno_Body'), ring: node('Luno_Ring'), spin: node('Luno_RingSpin') };
+  }, [gltf, eyes, lightMats]);
+
+  // Model is loaded and mounted: let the first frame draw, then fade the poster out.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => requestAnimationFrame(onReady));
+    return () => cancelAnimationFrame(id);
+  }, [onReady]);
 
   const s = useRef({
     mood: 'idle' as Mood,
@@ -152,7 +149,7 @@ function Robot() {
     st.ringSpin += st.ringSpeed * dt;
     st.ringTilt = damp(st.ringTilt, mood === 'thinking' ? 0.32 : mood === 'listening' ? -st.lookX * 0.15 : 0, 4, dt);
     ring.current.rotation.z = st.ringTilt;
-    lights.current.rotation.y = st.ringSpin;
+    parts.spin.rotation.y = st.ringSpin;
     st.warn = damp(st.warn, mood === 'error' ? 1 : 0, 8, dt);
     lightMats.forEach((m, i) => {
       m.color.copy(MINT).lerp(WARN, st.warn);
@@ -232,42 +229,10 @@ function Robot() {
   return (
     <group ref={root}>
       <group ref={tilt}>
-        <mesh name="body">
-          <sphereGeometry args={[1, 64, 48]} />
-          <meshStandardMaterial color="#e3d7bf" roughness={0.38} />
-        </mesh>
-        <group name="visor" position={[0, 0.04, 0.72]}>
-          <mesh geometry={geo.frame}>
-            <meshStandardMaterial color="#2b2c2e" roughness={0.35} metalness={0.2} />
-          </mesh>
-          <mesh geometry={geo.screen} position={[0, 0, 0.35]}>
-            <meshStandardMaterial color="#0d1110" roughness={0.1} metalness={0.3} />
-          </mesh>
-          <mesh name="eyes" position={[0, 0, 0.355]}>
-            <planeGeometry args={[0.94, 0.47]} />
-            <meshBasicMaterial map={eyes.tex} transparent toneMapped={false} blending={THREE.AdditiveBlending} depthWrite={false} />
-          </mesh>
-        </group>
+        <primitive object={parts.body} />
       </group>
-      <group ref={ring} rotation={[0, 0, 0]}>
-        <group rotation={[Math.PI / 2 - 0.2, 0, 0]}>
-          <mesh name="ring">
-            <torusGeometry args={[1.48, 0.032, 16, 160]} />
-            <meshStandardMaterial color="#c9cbcf" metalness={0.85} roughness={0.28} />
-          </mesh>
-        </group>
-        <group rotation={[-0.2, 0, 0]}>
-          <group ref={lights} name="lights">
-            {lightMats.map((m, i) => {
-              const a = (i / 3) * Math.PI * 2;
-              return (
-                <mesh key={i} material={m} position={[Math.sin(a) * 1.48, 0, Math.cos(a) * 1.48]}>
-                  <sphereGeometry args={[0.05, 16, 12]} />
-                </mesh>
-              );
-            })}
-          </group>
-        </group>
+      <group ref={ring}>
+        <primitive object={parts.ring} />
       </group>
     </group>
   );
@@ -277,18 +242,18 @@ export default function LunoScene({ onReady }: { onReady: () => void }) {
   return (
     <Canvas
       dpr={[1, 1.75]}
-      camera={{ position: [0, 0.35, 5.9], fov: 30 }}
+      camera={{ position: [0, 0, 6.8], fov: 30 }}
       gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.NeutralToneMapping;
-        // Wait one frame so the first visible frame is fully drawn before the poster fades.
-        requestAnimationFrame(() => requestAnimationFrame(onReady));
       }}
     >
       <Environment />
       <directionalLight position={[3, 4, 5]} intensity={0.9} />
       <directionalLight position={[-4, -1, -3]} intensity={0.5} color="#cfe9dd" />
-      <Robot />
+      <Suspense fallback={null}>
+        <Robot onReady={onReady} />
+      </Suspense>
     </Canvas>
   );
 }
