@@ -13,7 +13,7 @@ Source: `docs/brief.md`, `docs/reference.md`.
 | Mobile 60 fps | Needs a budget (below), very doable for ~3 meshes | Video decode is cheap, but transparent video is flaky on some Android |
 | Iteration | Change a state in code in minutes | Re-render in Blender for every tweak |
 
-**Recommendation: A.** Luno is simple hard-surface geometry (sphere, face, ring, antenna), so real-time costs little, and "react to every answer" is the core of the experience. We keep B's strength as a **poster**: one still from Blender is shown first (fast load, no layout shift), and the 3D canvas loads lazily and crossfades in. If the device is weak or WebGL fails, the poster plus the CSS face stays — the site still works.
+**Recommendation: A.** Luno is simple hard-surface geometry (sphere, visor, ring), so real-time costs little, and "react to every answer" is the core of the experience. We keep B's strength as a **poster**: one still from Blender is shown first (fast load, no layout shift), and the 3D canvas loads lazily and crossfades in. If the device is weak or WebGL fails, the poster plus the CSS face stays — the site still works.
 
 Packages (common, nothing unusual): `next`, `react`, `three`, `@react-three/fiber`. Optional later: `@react-three/drei` (only if it saves real code). No UI kit, no animation library at first — CSS transitions + R3F `useFrame` are enough. **I will ask before adding anything else.**
 
@@ -89,4 +89,4 @@ All transitions are blended (damped springs), never snapped.
 Project-local design/animation skills live in `.claude/skills/` (see `SOURCES.md`).
 
 ## 10. Decisions log
-- 2026-12-02: no antenna; flat glass visor; Valhalla-admin style; English only; no budget/timeline in v0; Blender via headless scripts; packages `next`, `react`, `three`, `@react-three/fiber` approved.
+- 2026-12-02: no antenna; flat glass visor; admin-UI style; English only; no budget/timeline in v0; Blender via headless scripts; packages `next`, `react`, `three`, `@react-three/fiber` approved.
