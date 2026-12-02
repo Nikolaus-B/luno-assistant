@@ -4,12 +4,24 @@ let enabled = false;
 
 const KEY = 'luno:sound';
 
+/** Restores the saved choice. Browsers only allow audio after a user gesture, so "on" is armed
+ * here and the audio context starts on the visitor's first click or key press. */
 export function loadSoundPref(): boolean {
+  let on = false;
   try {
-    return localStorage.getItem(KEY) === 'on';
-  } catch {
-    return false;
+    on = localStorage.getItem(KEY) === 'on';
+  } catch {}
+  enabled = on;
+  if (on) {
+    const unlock = () => {
+      if (!enabled) return;
+      ctx ??= new AudioContext();
+      void ctx.resume();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, capture: true });
+    window.addEventListener('keydown', unlock, { once: true, capture: true });
   }
+  return on;
 }
 
 export function setSound(on: boolean) {

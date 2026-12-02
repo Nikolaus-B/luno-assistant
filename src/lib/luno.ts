@@ -11,12 +11,14 @@ export const luno = {
   reducedMotion: false,
   /** Bump to make Luno wink once. */
   winkAt: 0,
+  /** Bump for a quick "oh, you're back" glance. */
+  glanceAt: 0,
+  /** Bump to send a pulse through the background lines. */
+  waveAt: 0,
+  /** performance.now() when the entrance rise started (0 = not yet). */
+  introAt: 0,
   /** True after a long pause: sleepy eyes, slow hover, dim lights. */
   sleepy: false,
   /** Set by the conversation: called when Luno gets poked too many times. */
   onTickled: undefined as (() => void) | undefined,
 };
-
-export function setMood(m: Mood) {
-  luno.mood = m;
-}

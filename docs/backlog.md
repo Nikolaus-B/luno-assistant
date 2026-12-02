@@ -5,49 +5,52 @@ Bounded list. Work goes in one PR per round (owner's call, 2026-12-03), with the
 ## Round 2 (from the 7-agent review, 2026-12-03)
 
 ### P0 — bugs
-- [ ] Sound "On" restored from storage is silent; first click turns it Off. Set the audio flag on load, unlock the AudioContext on the first gesture.
-- [ ] Grey/flat model on first load: env map built on idle after the poster fades. Build env before reveal, fade canvas in, then poster out; dispose RoomEnvironment.
-- [ ] Luno "sticks" to the cursor over the glass: raw-UV gaze override + feedback loop. Remove it; keep page-wide gaze, glass only for ripples.
-- [ ] No reaction when returning: add `visibilitychange` (glance after 2 min, wake + wink after 30 min, cooldown); nudge timer must not fire while hidden and must restart after a wake.
-- [ ] Summary focuses "Change Name" instead of "Send".
-- [ ] After a validation error, a correct answer re-types the old question during "thinking".
-- [ ] Error line replaces the question and the input's label; show errors separately with `aria-invalid` + `aria-describedby`; repeat errors re-announce.
-- [ ] Reduced motion: mood stays "speaking" after each answer.
-- [ ] Sleepy fade-in jumps the bob phase (frequency change at large t); use a running phase.
-- [ ] Error boundary around the 3D canvas so a GLB/WebGL failure keeps the poster and the conversation.
+- [x] Sound "On" restored from storage is silent; first click turns it Off. Set the audio flag on load, unlock the AudioContext on the first gesture.
+- [x] Grey/flat model on first load: env map built on idle after the poster fades. Build env before reveal, fade canvas in, then poster out; dispose RoomEnvironment.
+- [x] Luno "sticks" to the cursor over the glass: raw-UV gaze override + feedback loop. Remove it; keep page-wide gaze, glass only for ripples.
+- [x] No reaction when returning: add `visibilitychange` (glance after 2 min, wake + wink after 30 min, cooldown); nudge timer must not fire while hidden and must restart after a wake.
+- [x] Summary focuses "Change Name" instead of "Send".
+- [x] After a validation error, a correct answer re-types the old question during "thinking".
+- [x] Error line replaces the question and the input's label; show errors separately with `aria-invalid` + `aria-describedby`; repeat errors re-announce.
+- [x] Reduced motion: mood stays "speaking" after each answer.
+- [x] Sleepy fade-in jumps the bob phase (frequency change at large t); use a running phase.
+- [x] Error boundary around the 3D canvas so a GLB/WebGL failure keeps the poster and the conversation.
 
 ### P1 — look (model + lighting)
-- [ ] Studio environment from emissive softbox planes (PMREM) instead of RoomEnvironment; key + rim light.
-- [ ] Warm beige shell `#D9C7AE` with clearcoat; dielectric dark band; glossier glass; brighter trims; back-face culling.
-- [ ] Poster rendered with Khronos PBR Neutral to match three.js Neutral tone mapping.
-- [ ] Camera slightly above (3/4 view) so facets and the thruster read; match poster camera.
-- [ ] Thruster: mint light cone, point light under the body, soft ground shadow + mint glow.
-- [ ] Bloom (approved) on HDR emissives; test against the transparent canvas first; replace halo sprites if it works.
-- [ ] Baked AO in vertex colours (Cycles bake in the script, +6 KB gzipped).
-- [ ] Crisper bevels, screws on the thruster plate, a status pip, visor inset seam; blade UVs + anisotropic brushed metal.
+- [x] Studio environment from emissive softbox planes (PMREM) instead of RoomEnvironment; key + rim light.
+- [x] Warm beige shell `#D9C7AE` with clearcoat; dielectric dark band; glossier glass; brighter trims; back-face culling.
+- [x] Poster rendered with Khronos PBR Neutral to match three.js Neutral tone mapping.
+- [x] Camera slightly above (3/4 view) so facets and the thruster read; match poster camera.
+- [x] Thruster: mint light cone, soft ground shadow + mint glow (point light dropped: it cost shader compile time on phones).
+- [ ] Bloom (approved): not done yet. The canvas is transparent over the CSS page, and post-processing would need an opaque canvas; halo sprites stay for now.
+- [x] Baked AO in vertex colours (Cycles bake in the script, +6 KB gzipped).
+- [x] Crisper bevels (0.015).
+- [ ] Screws on the thruster plate, a status pip, visor inset seam; blade UVs + anisotropic brushed metal.
 
 ### P1 — motion
-- [ ] Entrance (0–2.5 s): parked poster → anticipation dip → rise with overshoot → eyes on → notice → look at visitor → settle; returning visitors get a shorter one.
-- [ ] Background constellation (LineSegments in the same canvas, ~36 nodes, draw-in from Luno, breathing + travelling pulse) replacing the static orbit circles.
-- [ ] Blink through mood changes instead of cross-fading eye shapes; route thinking effects through one damped weight; smoothstep the happy orbit; spring-based boop.
-- [ ] Eye canvas redraw capped at 30 Hz, no per-frame allocations; `React.memo(Luno)`; dpr cap 1.5.
-- [ ] Reduced motion: dizzy spin, chase and seam pulse also respect it.
+- [x] Entrance (0–2.5 s): parked poster → anticipation dip → rise with overshoot → eyes on → notice → look at visitor → settle; returning visitors get a shorter one.
+- [x] Background constellation (LineSegments in the same canvas, ~36 nodes, draw-in from Luno, breathing + travelling pulse) replacing the static orbit circles.
+- [x] Blink through mood changes instead of cross-fading eye shapes; route thinking effects through one damped weight; smoothstep the happy orbit; spring-based boop.
+- [x] Eye canvas redraw capped at 30 Hz, no per-frame allocations; `React.memo(Luno)`; dpr cap 1.5.
+- [x] Reduced motion: dizzy spin, chase and seam pulse also respect it.
 
 ### P2 — conversation & copy
-- [ ] Greeting says what Senya does; need chips by problem (Automate a workflow / Build an AI agent / Not sure yet / Just saying hi); concrete details prompt.
-- [ ] In-character error lines; warmer edit-from-summary lines; "Skipped" instead of "—"; honest done screen.
-- [ ] Faster typing (14–22 ms/char), discoverable skip ("tap to skip" on the first line).
-- [ ] Idle at 20 s: "Take your time. I'm just orbiting."; sleep easter egg at 60 s.
-- [ ] Returning visitor: "Welcome back, {name}! Pick up where we left off?" (stored only in the visitor's browser).
+- [x] Greeting says what Senya does; need chips by problem (Automate a workflow / Build an AI agent / Not sure yet / Just saying hi); concrete details prompt.
+- [x] In-character error lines; warmer edit-from-summary lines; "Skipped" instead of "—"; honest done screen.
+- [x] Faster typing (14–22 ms/char), discoverable skip ("tap to skip" on the first line).
+- [x] Idle at 20 s: "Take your time. I'm just orbiting."; sleep easter egg at 60 s.
+- [x] Returning visitor: "Welcome back, {name}! Pick up where we left off?" (stored only in the visitor's browser).
 
 ### P2 — accessibility & screens
-- [ ] Focus to the line container between steps; scroll focused input into view; stronger field focus ring; `--faint` darkened to ≥4.5:1; `<h1>`; progress as `role="img"`; forced-colors support; pause-animation toggle.
-- [ ] Phone landscape / short screens side by side; small phones keep chips above the fold; summary rows stack under 420 px; orbit clipping (`contain: layout`); header width capped; textarea `max-height: 30dvh`.
+- [ ] Focus to the line container between steps; scroll focused input into view; stronger field focus ring; `--faint` darkened to ≥4.5:1; `<h1>`; progress as `role="img"`; forced-colors support.
+- [ ] Pause-animation toggle (WCAG 2.2.2); today motion stops only with the OS reduced-motion setting.
+- [x] Phone landscape / short screens side by side; small phones keep chips above the fold; summary rows stack under 420 px; orbit clipping (`contain: layout`); header width capped; textarea `max-height: 30dvh`.
+
 
 ### Open questions for the owner
-- Portfolio path ("Show me his work"): needs real links/content.
-- Real sending / `mailto:`: needs a contact address (keep it out of the public repo until decided).
-- Meshopt compression via `gltf-transform` (dev-only download) to cut the GLB ~3x.
+- Portfolio path: none yet (owner, 2026-12-03).
+- Real sending: not needed while testing locally (owner, 2026-12-03).
+- Meshopt compression: waiting for the owner's OK; plan is the 3 minimal packages (`@gltf-transform/core`, `@gltf-transform/functions`, `meshoptimizer`) as pinned devDependencies, not the CLI with 21 deps.
 
 ## Earlier
 

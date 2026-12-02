@@ -28,7 +28,7 @@ export default function Typewriter({ text, instant, skip, onDone }: Props) {
       if (i % 3 === 0) sfx.tick();
       if (i >= text.length) return done.current();
       const ch = text[i - 1];
-      timer.current = setTimeout(step, /[.,?!:]/.test(ch) ? 190 : 22 + Math.random() * 16);
+      timer.current = setTimeout(step, /[.?!]/.test(ch) ? 120 : /[,:;]/.test(ch) ? 60 : 14 + Math.random() * 8);
     };
     timer.current = setTimeout(step, 260);
     return () => clearTimeout(timer.current);

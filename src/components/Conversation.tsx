@@ -14,39 +14,73 @@ const SUMMARY_ROWS: { key: keyof Answers; label: string; step: StepId }[] = [
   { key: 'email', label: 'Email', step: 'email' },
 ];
 
-const NUDGE_MS = 20000;
+const NUDGE_MS = 20_000; // "take your time"
+const SLEEP_MS = 60_000; // Luno dozes off
+const NAME_KEY = 'luno:name'; // only in this visitor's browser
+
+const store = {
+  get(k: string) {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k: string, v: string) {
+    try {
+      localStorage.setItem(k, v);
+    } catch {}
+  },
+};
 
 export default function Conversation() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const step = STEPS[state.step];
-  const [override, setOverride] = useState<string | null>(null); // error line
+  const [error, setError] = useState<{ text: string; n: number } | null>(null);
   const [showInput, setShowInput] = useState(false);
   const [skip, setSkip] = useState(0);
+  const [skipped, setSkipped] = useState(false);
   const [value, setValue] = useState('');
   const [mood, setMoodState] = useState<Mood>('idle');
   const [sound, setSoundState] = useState(false);
   const [rm, setRm] = useState(false);
   const [echo, setEcho] = useState<{ text: string; id: number } | null>(null);
-  const [nudge, setNudge] = useState(false);
+  const [idle, setIdle] = useState<'awake' | 'nudge' | 'asleep'>('awake');
+  const [wake, setWake] = useState(0);
   const [busy, setBusy] = useState(false);
   const [tickled, setTickled] = useState(false);
+  const [returning, setReturning] = useState<string | null>(null);
 
   const robotRef = useRef<HTMLDivElement>(null);
+  const sayRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const later = (fn: () => void, ms: number) => timers.current.push(setTimeout(fn, ms));
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const later = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timers.current.delete(id);
+      fn();
+    }, ms);
+    timers.current.add(id);
+  };
 
-  const text = override ?? step.say(state.answers);
+  // The question stays on screen; errors are shown under it, not instead of it.
+  const text =
+    state.step === 'greet' && returning
+      ? `Welcome back, ${returning}! Senya builds AI agents and automations; I answer while he's busy. Got a minute?`
+      : state.editing && step.edit
+        ? step.edit
+        : step.say(state.answers);
 
   const mood$ = useCallback((m: Mood) => {
     luno.mood = m;
     setMoodState(m);
   }, []);
 
-  // Preferences.
+  // Preferences and returning visitor.
   useEffect(() => {
     setSoundState(loadSoundPref());
+    setReturning(store.get(NAME_KEY));
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
     const apply = () => {
       luno.reducedMotion = mq.matches;
@@ -73,6 +107,30 @@ export default function Conversation() {
       luno.onTickled = undefined;
       clearTimeout(t);
     };
+  }, []);
+
+  // Coming back to the tab: a glance after a short absence, a full wake-up after a long one.
+  useEffect(() => {
+    let hiddenAt = 0;
+    let lastReaction = 0;
+    const onVis = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        return;
+      }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      if (away < 2 * 60e3 || Date.now() - lastReaction < 10 * 60e3) return;
+      lastReaction = Date.now();
+      setTimeout(() => {
+        luno.waveAt = Date.now();
+        if (away >= 30 * 60e3 || luno.sleepy) {
+          setWake((w) => w + 1);
+          luno.winkAt = Date.now();
+        } else luno.glanceAt = Date.now();
+      }, 300); // after the first throttled frames
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, []);
 
   // Luno looks at the pointer (relative to its own centre).
@@ -103,10 +161,9 @@ export default function Conversation() {
     lookAt(x, r.top + r.height / 2);
   }
 
-  // New line starts typing.
+  // A new line starts typing. With reduced motion the line appears at once, so no "speaking" state.
   useEffect(() => {
-    setNudge(false);
-    if (luno.mood !== 'happy' && luno.mood !== 'error') mood$('speaking');
+    if (!luno.reducedMotion && luno.mood !== 'happy' && luno.mood !== 'error') mood$('speaking');
   }, [text, mood$]);
 
   const onTyped = useCallback(() => {
@@ -118,40 +175,50 @@ export default function Conversation() {
   useEffect(() => {
     if (!showInput) return;
     const fine = matchMedia('(pointer: fine)').matches;
-    const target = fieldRef.current && fine ? fieldRef.current : answerRef.current?.querySelector<HTMLElement>('.primary, button');
-    if (target && (fine || !fieldRef.current)) target.focus({ preventScroll: true });
+    const box = answerRef.current;
+    const target = fieldRef.current && fine ? fieldRef.current : (box?.querySelector<HTMLElement>('.primary') ?? box?.querySelector<HTMLElement>('button'));
+    if (target && (fine || !fieldRef.current)) target.focus();
   }, [showInput, state.step]);
 
-  // Gentle nudge after a long pause.
+  // Idle: a gentle line at 20 s, a doze at 60 s. Never while the tab is hidden; any input wakes Luno.
   useEffect(() => {
     if (!showInput || state.step === 'done') return;
-    const t = setTimeout(() => {
-      setNudge(true);
+    const nudge = setTimeout(() => !document.hidden && setIdle('nudge'), NUDGE_MS);
+    const sleep = setTimeout(() => {
+      if (document.hidden) return;
+      setIdle('asleep');
       luno.sleepy = true;
-    }, NUDGE_MS);
-    const reset = () => {
-      clearTimeout(t);
-      setNudge(false);
-      luno.sleepy = false;
-    };
+    }, SLEEP_MS);
+    const reset = () => setWake((w) => w + 1);
     window.addEventListener('keydown', reset, { once: true });
     window.addEventListener('pointerdown', reset, { once: true });
     return () => {
-      clearTimeout(t);
-      luno.sleepy = false;
+      clearTimeout(nudge);
+      clearTimeout(sleep);
       window.removeEventListener('keydown', reset);
       window.removeEventListener('pointerdown', reset);
     };
-  }, [showInput, state.step, value]);
+  }, [showInput, state.step, value, wake]);
+
+  // Waking up (or any reset) clears the idle state; the effect above restarts the timers.
+  useEffect(() => {
+    setIdle('awake');
+    luno.sleepy = false;
+  }, [wake, state.step]);
 
   // Enter / Escape skip the typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!showInput && (e.key === 'Enter' || e.key === 'Escape')) setSkip((s) => s + 1);
+      if (!showInput && (e.key === 'Enter' || e.key === 'Escape')) skipTyping();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [showInput]);
+
+  function skipTyping() {
+    setSkip((s) => s + 1);
+    setSkipped(true);
+  }
 
   function submit(raw: string, label = raw) {
     if (busy) return;
@@ -159,37 +226,42 @@ export default function Conversation() {
     if (err) {
       sfx.bonk();
       mood$('error');
-      setOverride(err);
+      setError((e) => ({ text: err, n: (e?.n ?? 0) + 1 })); // new n re-announces a repeated error
       later(() => luno.mood === 'error' && mood$('listening'), 700);
       return;
     }
     sfx.select();
     setBusy(true);
+    setError(null);
+    // Keep focus somewhere sensible while the answer area is hidden.
+    if (answerRef.current?.contains(document.activeElement)) sayRef.current?.focus({ preventScroll: true });
     setShowInput(false);
-    setOverride(null);
     mood$('thinking');
     if (label && step.input.kind !== 'summary' && raw !== 'restart') setEcho({ text: label, id: Date.now() });
+    const wasEditing = state.editing;
     later(
       () => {
+        if (step.field === 'name') store.set(NAME_KEY, raw.trim());
         dispatch(raw === 'restart' ? { type: 'restart' } : { type: 'answer', value: raw });
         setValue('');
         setBusy(false);
         sfx.pop();
         mood$('happy');
-        // A wink right after learning the visitor's name.
-        if (step.input.kind === 'text' && !state.editing) luno.winkAt = Date.now();
-        later(() => luno.mood === 'happy' && mood$('speaking'), 900);
+        if (step.field === 'name' && !wasEditing) luno.winkAt = Date.now(); // a wink right after learning the name
+        if (raw === 'send') luno.waveAt = Date.now();
+        later(() => luno.mood === 'happy' && mood$(luno.reducedMotion ? 'idle' : 'speaking'), 900);
       },
       rm ? 120 : 600,
     );
   }
 
   function edit(to: StepId) {
+    if (answerRef.current?.contains(document.activeElement)) sayRef.current?.focus({ preventScroll: true });
     setShowInput(false);
     setEcho(null);
+    setError(null);
     dispatch({ type: 'edit', step: to });
-    const prev = to === 'need' ? '' : state.answers[to as keyof Answers] ?? '';
-    setValue(prev);
+    setValue(to === 'need' ? '' : (state.answers[to as keyof Answers] ?? ''));
   }
 
   function toggleSound() {
@@ -201,13 +273,20 @@ export default function Conversation() {
 
   const input = step.input;
   const progress = PROGRESS.indexOf(state.step === 'done' ? 'summary' : state.step);
+  const note = tickled
+    ? 'Hey, that tickles! I’m dizzy now.'
+    : idle === 'asleep'
+      ? 'Senya fell asleep… me too. Zzz.'
+      : idle === 'nudge'
+        ? 'Take your time. I’m just orbiting.'
+        : '';
 
   return (
     <div className="page">
       <header className="top">
         <div className="brand">
-          <span className="brand-name">Luno</span>
-          <span className="brand-sub">Senya&apos;s assistant</span>
+          <h1 className="brand-name">Luno</h1>
+          <span className="brand-sub">Senya&apos;s AI assistant</span>
         </div>
         <button className="sound" type="button" onClick={toggleSound} aria-pressed={sound}>
           <span className="sr-only">Sound</span>
@@ -229,11 +308,15 @@ export default function Conversation() {
         </div>
 
         <section className="chat" aria-label="Conversation with Luno">
-          <ol className="progress" aria-label={progress >= 0 ? `Step ${progress + 1} of ${PROGRESS.length}` : 'Intro'}>
+          <div
+            className="progress"
+            role="img"
+            aria-label={progress >= 0 ? `Step ${progress + 1} of ${PROGRESS.length}` : 'Intro'}
+          >
             {PROGRESS.map((id, i) => (
-              <li key={id} data-on={i <= progress} data-current={i === progress} />
+              <span key={id} aria-hidden="true" data-on={i <= progress} data-current={i === progress} />
             ))}
-          </ol>
+          </div>
 
           <div className="echo" aria-hidden="true">
             {echo && (
@@ -243,18 +326,26 @@ export default function Conversation() {
             )}
           </div>
 
-          <div className="say" onClick={() => setSkip((s) => s + 1)}>
+          <div className="say" ref={sayRef} tabIndex={-1} data-typing={!showInput} onClick={() => !showInput && skipTyping()}>
             <Typewriter key={`${state.step}:${text}`} text={text} instant={rm} skip={skip} onDone={onTyped} />
             <p className="sr-only" aria-live="polite">{text}</p>
+            {state.step === 'greet' && !skipped && !rm && (
+              <span className="skip-hint" data-show={!showInput} aria-hidden="true">
+                Tap to skip
+              </span>
+            )}
           </div>
 
-          <p className="nudge" data-show={nudge || tickled} aria-live="polite">
-            {tickled ? 'Hey, that tickles! I\u2019m dizzy now.' : nudge ? 'Zzz\u2026 oh! Still there? No rush.' : ''}
+          <p className="note" id="answer-err" data-show={!!error} data-kind="error" aria-live="assertive">
+            {error && <span key={error.n}>{error.text}</span>}
+          </p>
+          <p className="note" data-show={!error && !!note} aria-live="off">
+            {!error && note}
           </p>
 
           <div className="answer" ref={answerRef} data-show={showInput} inert={!showInput}>
             {input.kind === 'chips' && (
-              <div className="chips" role="group" aria-label="Choose an answer">
+              <div className="chips" role="group" aria-label={text}>
                 {input.options.map((o) => (
                   <button
                     key={o.value}
@@ -285,27 +376,35 @@ export default function Conversation() {
               >
                 <label className="sr-only" htmlFor="answer">{text}</label>
                 {input.kind === 'textarea' ? (
-                  <textarea
-                    id="answer"
-                    ref={fieldRef}
-                    rows={3}
-                    maxLength={2000}
-                    placeholder={input.placeholder}
-                    value={value}
-                    onChange={(e) => {
-                      setValue(e.target.value);
-                      luno.keystrokes++;
-                      lookAtCaret();
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        submit(value);
-                      }
-                    }}
-                    onFocus={() => { mood$('listening'); lookAtCaret(); }}
-                    onBlur={() => luno.mood === 'listening' && mood$('idle')}
-                  />
+                  <>
+                    <textarea
+                      id="answer"
+                      ref={fieldRef}
+                      rows={3}
+                      maxLength={2000}
+                      placeholder={input.placeholder}
+                      value={value}
+                      aria-invalid={!!error}
+                      aria-describedby={error ? 'answer-err answer-hint' : 'answer-hint'}
+                      onChange={(e) => {
+                        setValue(e.target.value);
+                        luno.keystrokes++;
+                        lookAtCaret();
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          submit(value);
+                        }
+                      }}
+                      onFocus={() => {
+                        mood$('listening');
+                        lookAtCaret();
+                      }}
+                      onBlur={() => luno.mood === 'listening' && mood$('idle')}
+                    />
+                    <span id="answer-hint" className="sr-only">Enter to send, Shift+Enter for a new line.</span>
+                  </>
                 ) : (
                   <input
                     id="answer"
@@ -317,12 +416,17 @@ export default function Conversation() {
                     maxLength={input.kind === 'email' ? 254 : 80}
                     placeholder={input.placeholder}
                     value={value}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? 'answer-err' : undefined}
                     onChange={(e) => {
                       setValue(e.target.value);
                       luno.keystrokes++;
                       lookAtCaret();
                     }}
-                    onFocus={() => { mood$('listening'); lookAtCaret(); }}
+                    onFocus={() => {
+                      mood$('listening');
+                      lookAtCaret();
+                    }}
                     onBlur={() => luno.mood === 'listening' && mood$('idle')}
                   />
                 )}
@@ -347,7 +451,7 @@ export default function Conversation() {
                   {SUMMARY_ROWS.map((r) => (
                     <div className="row" key={r.key}>
                       <dt>{r.label}</dt>
-                      <dd>{state.answers[r.key] || <span className="muted">—</span>}</dd>
+                      <dd>{state.answers[r.key] || <span className="muted">Skipped</span>}</dd>
                       <button type="button" className="ghost-btn" onClick={() => edit(r.step)} aria-label={`Change ${r.label}`}>
                         Change
                       </button>
@@ -355,7 +459,7 @@ export default function Conversation() {
                   ))}
                 </dl>
                 <button type="button" className="primary" onClick={() => submit('send')}>
-                  Send to Senya
+                  Send to Senya &rarr;
                 </button>
               </div>
             )}

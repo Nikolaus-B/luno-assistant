@@ -8,12 +8,12 @@ test('happy path reaches summary with trimmed answers', () => {
   const s = run([
     { type: 'answer', value: 'go' },
     { type: 'answer', value: '  Ana ' },
-    { type: 'answer', value: 'Automation' },
+    { type: 'answer', value: 'Automate a workflow' },
     { type: 'answer', value: 'Sort my inbox' },
     { type: 'answer', value: 'ana@example.com' },
   ]);
   assert.equal(s.step, 'summary');
-  assert.deepEqual(s.answers, { name: 'Ana', need: 'Automation', details: 'Sort my inbox', email: 'ana@example.com' });
+  assert.deepEqual(s.answers, { name: 'Ana', need: 'Automate a workflow', details: 'Sort my inbox', email: 'ana@example.com' });
 });
 
 test('"Who is Senya" detours through about', () => {
@@ -22,7 +22,7 @@ test('"Who is Senya" detours through about', () => {
 });
 
 test('editing from summary returns to summary', () => {
-  const at: State = { step: 'summary', answers: { name: 'Ana', need: 'Automation', email: 'a@b.co' }, editing: false };
+  const at: State = { step: 'summary', answers: { name: 'Ana', need: 'Automate a workflow', email: 'a@b.co' }, editing: false };
   const s = run([{ type: 'edit', step: 'name' }, { type: 'answer', value: 'Bo' }], at);
   assert.equal(s.step, 'summary');
   assert.equal(s.answers.name, 'Bo');

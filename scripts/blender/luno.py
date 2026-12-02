@@ -29,19 +29,21 @@ P = dict(
     ring_tilt=(26, -12),   # x, y degrees
 )
 
-COLORS = dict(shell=(0.66, 0.61, 0.53), band=(0.07, 0.07, 0.075), visor=(0.015, 0.015, 0.017),
-              glass=(0.004, 0.006, 0.006), metal=(0.80, 0.81, 0.83), mint=(0.29, 0.69, 0.50))
+COLORS = dict(shell=(0.694, 0.571, 0.423), band=(0.035, 0.035, 0.038), visor=(0.015, 0.015, 0.017),
+              glass=(0.004, 0.006, 0.006), metal=(0.91, 0.92, 0.92), mint=(0.29, 0.69, 0.50))
 
 
-def mat(name, color, metallic=0.0, rough=0.5, emission=0.0, coat=0.0):
+def mat(name, color, metallic=0.0, rough=0.5, emission=0.0, coat=0.0, coat_rough=0.03):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
+    m.use_backface_culling = True  # exports doubleSided: false
     b = m.node_tree.nodes["Principled BSDF"]
     b.inputs["Base Color"].default_value = (*color, 1)
     b.inputs["Metallic"].default_value = metallic
     b.inputs["Roughness"].default_value = rough
     if coat and "Coat Weight" in b.inputs:
         b.inputs["Coat Weight"].default_value = coat
+        b.inputs["Coat Roughness"].default_value = coat_rough
     if emission:
         b.inputs["Emission Color"].default_value = (*color, 1)
         b.inputs["Emission Strength"].default_value = emission
@@ -109,7 +111,7 @@ def shell(name, keep_above, z, scale_xy, material, parent):
     bmesh.ops.holes_fill(bm, edges=cut)
     bmesh.ops.scale(bm, vec=(scale_xy, scale_xy, 1), verts=bm.verts)
     o = obj_from_bm(name, bm, material, parent)
-    bevel(o, 0.026, segments=3, angle=5)
+    bevel(o, 0.015, segments=3, angle=5)
     return o
 
 
@@ -286,8 +288,8 @@ def light(i, angle_deg, material, parent):
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     M = dict(
-        shell=mat("Shell", COLORS["shell"], rough=0.46, coat=0.25),
-        band=mat("Band", COLORS["band"], metallic=0.55, rough=0.38),
+        shell=mat("Shell", COLORS["shell"], rough=0.42, coat=0.6, coat_rough=0.14),
+        band=mat("Band", COLORS["band"], metallic=0.0, rough=0.42),
         visor=mat("Visor", COLORS["visor"], rough=0.2, coat=0.6),
         glass=mat("Glass", COLORS["glass"], rough=0.05, coat=1.0),
         metal=mat("Metal", COLORS["metal"], metallic=1.0, rough=0.18),
@@ -331,6 +333,41 @@ def build():
     return root
 
 
+AO_PARTS = ["Luno_ShellTop", "Luno_ShellBottom", "Luno_Band", "Luno_Visor", "Luno_Thruster"]
+
+
+def bake_ao():
+    """Ambient occlusion baked into vertex colours (no UVs/textures; three.js enables vertexColors itself)."""
+    scn = bpy.context.scene
+    scn.render.engine = "CYCLES"
+    scn.cycles.device = "CPU"
+    scn.cycles.samples = 128
+    w = bpy.data.worlds.new("BakeWorld")
+    scn.world = w
+    w.light_settings.distance = 0.35  # crevice-scale AO, not whole-object darkening
+    objs = [bpy.data.objects[n] for n in AO_PARTS]
+    for o in objs:
+        bpy.context.view_layer.objects.active = o
+        for m in list(o.modifiers):
+            bpy.ops.object.modifier_apply(modifier=m.name)
+        o.data.color_attributes.new("AO", "BYTE_COLOR", "POINT")  # POINT keeps vertex count low
+        o.data.color_attributes.active_color_name = "AO"
+    hidden = [o for o in bpy.data.objects if o.name.startswith(("Luno_Blade", "Luno_Glow", "Luno_Light"))]
+    for o in hidden:
+        o.hide_render = True
+    scn.render.bake.target = "VERTEX_COLORS"
+    for o in objs:
+        bpy.ops.object.select_all(action="DESELECT")
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.bake(type="AO")
+        for d in o.data.color_attributes["AO"].data:
+            a = 1 - 0.7 * (1 - d.color[0])  # keep a 30% floor so it stays subtle
+            d.color = (a, a, a, 1)
+    for o in hidden:
+        o.hide_render = False
+
+
 def stage(preview_dir):
     scn = bpy.context.scene
     world = bpy.data.worlds.new("World")
@@ -352,7 +389,7 @@ def stage(preview_dir):
         o = obj_from_bm(name, bm, soft)
         o.location, o.rotation_euler = loc, rot
         o.visible_camera = False
-    scn.view_settings.look = "AgX - Medium High Contrast" if "AgX" in scn.view_settings.view_transform else "None"
+    scn.view_settings.view_transform = "Khronos PBR Neutral"  # matches three.js NeutralToneMapping
     for name, loc, energy, size in (("Key", (3, -4, 4), 260, 4), ("Fill", (-4, -2, 1), 70, 5), ("Rim", (0, 4, 3), 160, 3)):
         ld = bpy.data.lights.new(name, "AREA")
         ld.energy = energy
@@ -379,7 +416,7 @@ def stage(preview_dir):
 
 
 def poster(path):
-    """Still that matches the site camera (fov 30, at z=6.8 in three.js), used as the first paint."""
+    """Still that matches the site camera (fov 30, at [0,1.1,6.7] looking at [0,-0.2,0] in three.js)."""
     scn = bpy.context.scene
     glow = mat("EyeGlow", COLORS["mint"], emission=2.2)
     vz = (P["split_top"] + P["split_bottom"]) / 2 + 0.01
@@ -394,8 +431,8 @@ def poster(path):
     cam = scn.camera
     cam.data.sensor_fit = "VERTICAL"
     cam.data.angle = math.radians(30)
-    cam.location = (0, -6.8, 0)
-    cam.rotation_euler = (math.radians(90), 0, 0)
+    cam.location = (0, -6.7, 1.1)
+    cam.rotation_euler = (Vector((0, 0, -0.2)) - Vector(cam.location)).to_track_quat("-Z", "Y").to_euler()
     scn.render.film_transparent = True
     scn.render.resolution_x = scn.render.resolution_y = 720
     scn.render.image_settings.file_format = "WEBP"
@@ -411,7 +448,8 @@ def export(path):
         if o.name.startswith("Luno"):
             o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
-                              export_apply=True, export_yup=True, export_cameras=False, export_lights=False)
+                              export_apply=True, export_yup=True, export_cameras=False, export_lights=False,
+                              export_vertex_color="ACTIVE")
 
 
 if __name__ == "__main__":
@@ -419,6 +457,7 @@ if __name__ == "__main__":
     out = argv[0] if argv else "public/luno.glb"
     previews = argv[1] if len(argv) > 1 else ""
     build()
+    bake_ao()
     export(out)
     print(f"LUNO: exported {out} ({os.path.getsize(out) / 1024:.0f} KB)")
     if previews:
