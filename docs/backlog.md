@@ -3,9 +3,9 @@
 Bounded list. After the owner reviews v0, items go in small PRs, each with the checklist below.
 
 ## Next
-- [ ] New expressions from the reference sheet: wink (`>` + dot) and sleepy (two lines), e.g. wink on "Just saying hi", sleepy on the idle nudge.
 - [ ] Model polish once the final reference arrives: brushed-metal look on the blades, softer facet bevels, slight curve on the band fins. Rebuild = edit `P` in `scripts/blender/luno.py` and rerun.
-- [ ] Draw calls: 11 meshes now (budget 10); merge shell + band meshes per material in the script if mobile fps needs it.
+- [ ] Draw calls: 21 meshes + 4 halo sprites (budget 10). Merge static meshes per material in the script (shells, trims, blade parts) once the shape is final; keep Luno_ShellTop, Luno_Band, Luno_Eyes, lights and glows separate because they animate.
+- [ ] GLB is ~400 KB (180 KB gzipped). If it grows, drop UVs from meshes that don't need them or try Draco/meshopt.
 - [ ] Mobile TBT: first shader compile is one ~0.7 s task under Lighthouse's 4x CPU throttle + software WebGL. Try `gl.compileAsync` / warm-up behind the poster.
 - [ ] Real-device check: 60 fps on a mid phone (iPhone 12 / Pixel 6 class) with the performance overlay.
 - [ ] Eyes follow the exact caret position (now estimated from text length).

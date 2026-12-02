@@ -9,6 +9,10 @@ export const luno = {
   /** Bumped on each typed character, so eyes can flick toward the caret. */
   keystrokes: 0,
   reducedMotion: false,
+  /** Bump to make Luno wink once. */
+  winkAt: 0,
+  /** True after a long pause: sleepy eyes, slow hover, dim lights. */
+  sleepy: false,
   /** Set by the conversation: called when Luno gets poked too many times. */
   onTickled: undefined as (() => void) | undefined,
 };

@@ -22,7 +22,7 @@ P = dict(
     split_bottom=-0.30,    # bottom shell ends here (z)
     top_overhang=1.035,    # top shell slightly wider: a "brow" over the visor
     band_radius=0.90,
-    fins=72,
+    fins=60,
     visor_w=1.30, visor_h=0.62, visor_r=0.26, visor_y=-1.04, visor_depth=0.55, visor_bend=0.32,
     ring_radius=1.45, ring_width=0.32, ring_thick=0.065,
     blades=((95, 292), (-22, 58)),   # arcs in degrees; 0 = right, -90 = front
@@ -151,7 +151,7 @@ def slab(name, w, h, r, y_front, depth, material, parent, bev=0.03):
     ext = bmesh.ops.extrude_face_region(bm, geom=[face])
     moved = [v for v in ext["geom"] if isinstance(v, bmesh.types.BMVert)]
     bmesh.ops.translate(bm, vec=(0, depth, 0), verts=moved)
-    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.y - e.verts[1].co.y) < 1e-6 and abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-6], cuts=20)
+    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.y - e.verts[1].co.y) < 1e-6 and abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-6], cuts=14)
     wrap(bm, P["visor_w"] / 2)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     o = obj_from_bm(name, bm, material, parent)
@@ -175,6 +175,39 @@ def eyes_plane(material, parent):
     bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-6], cuts=15, use_grid_fill=True)
     wrap(bm, P["visor_w"] / 2)
     return obj_from_bm("Luno_Eyes", bm, material, parent)
+
+
+def blade_dims(u):
+    """Width and half-thickness of a blade at position u (0..1 along its arc)."""
+    taper = math.sin(math.pi * u)
+    return P["ring_width"] * taper ** 0.7 + 0.004, P["ring_thick"] * taper ** 0.5 + 0.002
+
+
+def sweep(name, a0, a1, u0, u1, profile, material, parent, smooth=True):
+    """Extrude a closed cross-section along part of a blade arc. profile(u, w, t) -> [(radius, z), ...]."""
+    n = max(24, int(abs(a1 - a0) * (u1 - u0) / 1.5))
+    bm = bmesh.new()
+    rows = []
+    for i in range(n + 1):
+        u = u0 + (u1 - u0) * i / n
+        a = math.radians(a0 + (a1 - a0) * u)
+        c, s_ = math.cos(a), math.sin(a)
+        w, t = blade_dims(u)
+        rows.append([bm.verts.new((rr * c, rr * s_, zz)) for rr, zz in profile(u, w, t)])
+    k = len(rows[0])
+    for r0, r1 in zip(rows, rows[1:]):
+        for j in range(k):
+            bm.faces.new((r0[j], r0[(j + 1) % k], r1[(j + 1) % k], r1[j]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    o = obj_from_bm(name, bm, material, parent)
+    if smooth:
+        for p in o.data.polygons:
+            p.use_smooth = True
+        es = o.modifiers.new("ridges", "EDGE_SPLIT")
+        es.split_angle = math.radians(8)
+    return o
 
 
 def blade(name, a0, a1, material, parent):
@@ -208,6 +241,37 @@ def blade(name, a0, a1, material, parent):
     return o
 
 
+def blade_details(i, a0, a1, M, spin):
+    R = P["ring_radius"]
+    # Dark carbon inner edge: two-tone, reads as engineered rather than a plain ring.
+    sweep(f"Luno_BladeEdge_{i}", a0, a1, 0.03, 0.97,
+          lambda u, w, t: [(R - w + 0.055 * w / P["ring_width"] + 0.002, 0.45 * t), (R - w - 0.004, 0.0),
+                           (R - w + 0.055 * w / P["ring_width"] + 0.002, -0.45 * t)], M["band"], spin)
+    # Mint light rail along the ridge, fading in from both tips.
+    sweep(f"Luno_Glow_{i}", a0, a1, 0.14, 0.86,
+          lambda u, w, t: [(R - 0.42 * w + 0.007, t + 0.0015), (R - 0.42 * w - 0.007, t + 0.0015),
+                           (R - 0.42 * w - 0.007, t - 0.004), (R - 0.42 * w + 0.007, t - 0.004)], M["mint"], spin, smooth=False)
+
+
+def visor_trim(material, parent, vz):
+    """Thin metal line around the visor front: the frame reads like eyewear."""
+    w, h, r = P["visor_w"], P["visor_h"], P["visor_r"]
+    bm = bmesh.new()
+    inner = [bm.verts.new((x, P["visor_y"] - 0.004, z)) for x, z in rounded_rect(w * 0.955, h * 0.925, r * 0.93, seg=12)]
+    outer = [bm.verts.new((x, P["visor_y"] - 0.004, z)) for x, z in rounded_rect(w * 0.975, h * 0.955, r * 0.96, seg=12)]
+    faces = [bm.faces.new((inner[j], outer[j], outer[(j + 1) % len(inner)], inner[(j + 1) % len(inner)])) for j in range(len(inner))]
+    ext = bmesh.ops.extrude_face_region(bm, geom=faces)
+    bmesh.ops.translate(bm, vec=(0, -0.012, 0), verts=[v for v in ext["geom"] if isinstance(v, bmesh.types.BMVert)])
+    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if e.calc_length() > 0.08], cuts=16)
+    wrap(bm, w / 2)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    o = obj_from_bm("Luno_VisorTrim", bm, material, parent)
+    o.location.z = vz
+    for p in o.data.polygons:
+        p.use_smooth = True
+    return o
+
+
 def light(i, angle_deg, material, parent):
     R = P["ring_radius"] - 0.012
     a = math.radians(angle_deg)
@@ -236,18 +300,21 @@ def build():
     shell("Luno_ShellBottom", False, P["split_bottom"], 1.0, M["shell"], body)
     band(M["band"], body)
     r = P["band_radius"]
-    torus("Luno_TrimTop", r - 0.005, 0.016, P["split_top"] - 0.02, M["metal"], body)
-    torus("Luno_TrimBottom", r - 0.005, 0.016, P["split_bottom"] + 0.02, M["metal"], body)
+    torus("Luno_TrimTop", r - 0.005, 0.016, P["split_top"] - 0.02, M["metal"], body, seg=80, rseg=7)
+    torus("Luno_TrimBottom", r - 0.005, 0.016, P["split_bottom"] + 0.02, M["metal"], body, seg=80, rseg=7)
     # Hover thruster under the body: dark hatch with a mint glow ring.
     bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, segments=48, radius1=0.24, radius2=0.26, depth=0.07)
     bmesh.ops.translate(bm, vec=(0, 0, -0.955), verts=bm.verts)
     th = obj_from_bm("Luno_Thruster", bm, M["band"], body)
     bevel(th, 0.012, segments=2, angle=40)
-    torus("Luno_ThrusterGlow", 0.17, 0.013, -0.992, M["mint"], body, seg=64, rseg=8)
+    torus("Luno_ThrusterGlow", 0.17, 0.013, -0.992, M["mint"], body, seg=40, rseg=6)
     vz = (P["split_top"] + P["split_bottom"]) / 2 + 0.01
     vis = slab("Luno_Visor", P["visor_w"], P["visor_h"], P["visor_r"], P["visor_y"], P["visor_depth"], M["visor"], body, bev=0.045)
-    gl = slab("Luno_Glass", P["visor_w"] * 0.9, P["visor_h"] * 0.84, P["visor_r"] * 0.8, P["visor_y"] - 0.008, 0.02, M["glass"], body, bev=0.008)
+    gl = slab("Luno_Glass", P["visor_w"] * 0.91, P["visor_h"] * 0.86, P["visor_r"] * 0.82, P["visor_y"] - 0.008, 0.02, M["glass"], body, bev=0.012)
+    visor_trim(M["metal"], body, vz)
+    # Seam light under the top shell: hidden when closed, glows when the "skull" lifts.
+    torus("Luno_SeamGlow", P["band_radius"] + 0.02, 0.014, P["split_top"] + 0.004, M["mint"], body, seg=64, rseg=6)
     eyes = eyes_plane(M["eyes"], body)
     for o in (vis, gl, eyes):
         o.location.z = vz
@@ -257,6 +324,7 @@ def build():
     spin = empty("Luno_RingSpin", ring)
     for i, (a0, a1) in enumerate(P["blades"]):
         blade(f"Luno_Blade_{i}", a0, a1, M["metal"], spin)
+        blade_details(i, a0, a1, M, spin)
     (a0, a1), (b0, b1) = P["blades"]
     for i, a in enumerate((a0 + 0.18 * (a1 - a0), a1 - 0.18 * (a1 - a0), b1 - 0.22 * (b1 - b0))):
         light(i, a, M["mint"], spin)

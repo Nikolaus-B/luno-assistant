@@ -125,15 +125,20 @@ export default function Conversation() {
   // Gentle nudge after a long pause.
   useEffect(() => {
     if (!showInput || state.step === 'done') return;
-    const t = setTimeout(() => setNudge(true), NUDGE_MS);
+    const t = setTimeout(() => {
+      setNudge(true);
+      luno.sleepy = true;
+    }, NUDGE_MS);
     const reset = () => {
       clearTimeout(t);
       setNudge(false);
+      luno.sleepy = false;
     };
     window.addEventListener('keydown', reset, { once: true });
     window.addEventListener('pointerdown', reset, { once: true });
     return () => {
       clearTimeout(t);
+      luno.sleepy = false;
       window.removeEventListener('keydown', reset);
       window.removeEventListener('pointerdown', reset);
     };
@@ -171,6 +176,8 @@ export default function Conversation() {
         setBusy(false);
         sfx.pop();
         mood$('happy');
+        // A wink right after learning the visitor's name.
+        if (step.input.kind === 'text' && !state.editing) luno.winkAt = Date.now();
         later(() => luno.mood === 'happy' && mood$('speaking'), 900);
       },
       rm ? 120 : 600,
@@ -242,7 +249,7 @@ export default function Conversation() {
           </div>
 
           <p className="nudge" data-show={nudge || tickled} aria-live="polite">
-            {tickled ? 'Hey, that tickles! I\u2019m dizzy now.' : nudge ? 'Still there? No rush.' : ''}
+            {tickled ? 'Hey, that tickles! I\u2019m dizzy now.' : nudge ? 'Zzz\u2026 oh! Still there? No rush.' : ''}
           </p>
 
           <div className="answer" ref={answerRef} data-show={showInput} inert={!showInput}>
