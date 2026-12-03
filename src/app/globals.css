@@ -91,7 +91,7 @@ button { cursor: pointer; }
 /* Canvas fades in first; the poster leaves only once the 3D is fully visible (no double image).
    The 3D holds the poster pose for these 0.4 s (HOLD in LunoScene.tsx), so nothing jumps. */
 .luno-canvas { opacity: 0; transition: opacity 0.25s var(--ease-out); }
-.luno-poster { transition: opacity 0.15s linear 0.25s; }
+.luno-poster { transition: opacity 0.15s linear 0.25s; filter: brightness(1.14) saturate(0.92); /* Blender's still is a touch darker than the live pearl shell */ }
 .luno[data-ready='true'] .luno-canvas { opacity: 1; }
 .luno[data-ready='true'] .luno-poster { opacity: 0; }
 
