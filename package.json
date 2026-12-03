@@ -5,7 +5,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test --experimental-strip-types src/lib/*.test.ts"
+    "test": "node --test --experimental-strip-types src/lib/*.test.ts",
+    "model": "/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python scripts/blender/luno.py -- build/luno.raw.glb build/previews && node scripts/compress-model.mjs build/luno.raw.glb public/luno.glb"
   },
   "dependencies": {
     "@react-three/fiber": "9.8.2",
@@ -15,10 +16,14 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
     "@types/node": "24.19.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@types/three": "0.187.0",
+    "meshoptimizer": "1.3.0",
     "typescript": "5.9.3"
   }
 }

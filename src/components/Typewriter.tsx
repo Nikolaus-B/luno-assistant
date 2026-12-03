@@ -14,8 +14,11 @@ export default function Typewriter({ text, instant, skip, onDone }: Props) {
   const skipAt = useRef(skip);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
+  const finished = useRef(false);
   useEffect(() => {
+    if (finished.current) return; // e.g. animation un-paused after the line was shown: don't retype
     if (instant) {
+      finished.current = true;
       setN(text.length);
       done.current();
       return;
@@ -25,10 +28,13 @@ export default function Typewriter({ text, instant, skip, onDone }: Props) {
     const step = () => {
       i++;
       setN(i);
-      if (i % 3 === 0) sfx.tick();
-      if (i >= text.length) return done.current();
+      if (/\S/.test(text[i - 1])) sfx.tick(); // rate-limited inside
+      if (i >= text.length) {
+        finished.current = true;
+        return done.current();
+      }
       const ch = text[i - 1];
-      timer.current = setTimeout(step, /[.,?!:]/.test(ch) ? 190 : 22 + Math.random() * 16);
+      timer.current = setTimeout(step, /[.?!]/.test(ch) ? 120 : /[,:;]/.test(ch) ? 60 : 14 + Math.random() * 8);
     };
     timer.current = setTimeout(step, 260);
     return () => clearTimeout(timer.current);
@@ -40,6 +46,7 @@ export default function Typewriter({ text, instant, skip, onDone }: Props) {
     skipAt.current = skip;
     if (n < text.length) {
       clearTimeout(timer.current);
+      finished.current = true;
       setN(text.length);
       done.current();
     }
