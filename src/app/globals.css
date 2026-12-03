@@ -83,11 +83,22 @@ button { cursor: pointer; }
 .luno { position: relative; width: 100%; height: 100%; contain: layout; }
 .luno-poster, .luno-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .luno-canvas, .luno-poster { z-index: 1; }
-/* Canvas fades in first; the poster leaves only once the 3D is fully visible (no double image). */
-.luno-canvas { opacity: 0; transition: opacity 0.3s var(--ease-out); }
-.luno-poster { transition: opacity 0.2s linear 0.3s; }
+/* Canvas fades in first; the poster leaves only once the 3D is fully visible (no double image).
+   The 3D holds the poster pose for these 0.4 s (HOLD in LunoScene.tsx), so nothing jumps. */
+.luno-canvas { opacity: 0; transition: opacity 0.25s var(--ease-out); }
+.luno-poster { transition: opacity 0.15s linear 0.25s; }
 .luno[data-ready='true'] .luno-canvas { opacity: 1; }
 .luno[data-ready='true'] .luno-poster { opacity: 0; }
+
+/* Floor shadow + thruster glow. Gradients fade to transparent inside the element's own box, and it is not
+   clipped by the canvas, so there is never an edge. LunoScene scales it and sets opacity with the hover. */
+.luno-floor {
+  position: absolute; left: 50%; top: 91%; width: 66%; height: 16%;
+  transform: translate(-50%, -50%); opacity: 0.75; pointer-events: none;
+  background:
+    radial-gradient(closest-side, #93d9bb99, #93d9bb33 50%, #93d9bb00) center / 58% 70% no-repeat,
+    radial-gradient(closest-side, #00000052, #00000018 55%, #00000000);
+}
 
 /* Background network: crisp hairlines in mint. Draws in when the 3D appears (or at once without WebGL). */
 .luno-net { position: absolute; inset: -8%; width: 116%; height: 116%; overflow: visible; pointer-events: none; }
@@ -121,6 +132,7 @@ button { cursor: pointer; }
 .luno-echo { position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s var(--ease-out); pointer-events: none; }
 .luno[data-mood='speaking'] .luno-echo, .luno[data-mood='happy'] .luno-echo { opacity: 1; }
 .luno-echo span {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 50%;
   width: 52%; height: 52%;
   border: 1.5px solid var(--mint);
   opacity: 0; scale: 0.8;
@@ -128,6 +140,9 @@ button { cursor: pointer; }
 .luno-echo span { animation: echo 2.4s var(--ease-out) infinite; }
 .luno-echo span:nth-child(2) { animation-delay: 0.8s; }
 .luno-echo span:nth-child(3) { animation-delay: 1.6s; }
+/* Loops freeze (not reset) while unseen: echoes once faded out, everything while scrolled away. */
+.luno:not([data-mood='speaking'], [data-mood='happy']) .luno-echo span,
+.luno[data-active='false'] :is(.luno-net, .net-signals line, .luno-echo span) { animation-play-state: paused; }
 @keyframes echo {
   0% { opacity: 0.55; scale: 0.8; }
   100% { opacity: 0; scale: 1.9; }
