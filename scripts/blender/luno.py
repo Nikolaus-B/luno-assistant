@@ -4,21 +4,25 @@ Run headless:
   /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
       --python scripts/blender/luno.py -- public/luno.glb <preview_dir>
 
+Determinism: the AO bake is seeded with fixed threads, so vertex data repeats run to run. The GLB is
+still not byte-identical: the exporter's triangle order on a couple of meshes (Luno_Pip, Luno_Trim)
+varies between runs. Same triangles, so the model looks the same.
+
 Units: body radius = 1. Blender is Z-up, front is -Y (glTF export turns this into Y-up, front +Z).
 Node names are a contract with src/components/LunoScene.tsx:
-  Luno_Body (shell, band, visor, Luno_Eyes)  Luno_Ring > Luno_RingSpin (blades, Luno_Light_0..2)
+  Luno_Body (Luno_ShellTop, Luno_Pip, Luno_ShellBottom, Luno_Band, Luno_Visor, Luno_Glass, Luno_Eyes,
+  Luno_SeamGlow, Luno_ThrusterGlow)  Luno_Ring > Luno_RingSpin (blades, Luno_Glow_0..1, Luno_Light_0..2)
 """
 import math
 import os
-import random
 import sys
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 P = dict(
-    facet_points=96, facet_drop=0.22, facet_merge=7, facet_seed=5,  # irregular shell panels
     split_top=0.20,        # top shell starts here (z)
     split_bottom=-0.30,    # bottom shell ends here (z)
     top_overhang=1.06,    # top shell slightly wider: a "brow" over the visor
@@ -30,11 +34,12 @@ P = dict(
     ring_tilt=(26, -12),   # x, y degrees
 )
 
-COLORS = dict(shell=(0.86, 0.855, 0.83), band=(0.035, 0.035, 0.038), visor=(0.015, 0.015, 0.017),
+COLORS = dict(shell=(0.905, 0.896, 0.871),  # = scene #f4f3f0 (linear), so the poster matches
+              band=(0.035, 0.035, 0.038), visor=(0.015, 0.015, 0.017),
               glass=(0.004, 0.006, 0.006), metal=(0.91, 0.92, 0.92), mint=(0.29, 0.69, 0.50))
 
 
-def mat(name, color, metallic=0.0, rough=0.5, emission=0.0, coat=0.0, coat_rough=0.03):
+def mat(name, color, metallic=0.0, rough=0.5, emission=0.0, coat=0.0, coat_rough=0.03, aniso=0.0):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     m.use_backface_culling = True  # exports doubleSided: false
@@ -42,6 +47,7 @@ def mat(name, color, metallic=0.0, rough=0.5, emission=0.0, coat=0.0, coat_rough
     b.inputs["Base Color"].default_value = (*color, 1)
     b.inputs["Metallic"].default_value = metallic
     b.inputs["Roughness"].default_value = rough
+    b.inputs["Anisotropic"].default_value = aniso  # non-zero -> exporter writes KHR_materials_anisotropy
     if coat and "Coat Weight" in b.inputs:
         b.inputs["Coat Weight"].default_value = coat
         b.inputs["Coat Roughness"].default_value = coat_rough
@@ -100,29 +106,39 @@ def torus(name, R, r, z, material, parent, seg=128, rseg=12):
     return o
 
 
+# Shell panels: each entry is one flat panel cut into a sphere, (azimuth deg, elevation deg, depth).
+# Azimuth -90 = front. A smaller depth cuts deeper and makes a bigger panel. Mirrored across x = 0.
+PANELS = (
+    [(0, 70, 0.94), (-90, 50, 0.95), (90, 47, 0.945),              # crown: two big planes meet in a soft ridge
+     (-42, 34, 0.95), (36, 30, 0.948), (-3, 25, 0.955),             # big cheek panels
+     (-62, 52, 0.978), (64, 56, 0.98),                              # small accents at the ridge ends
+     (-90, 24, 0.966), (90, 20, 0.962)]                             # brow over the visor, back plate
+    + [(-90 + 11.25 + 22.5 * k, 13, 0.977) for k in range(8)]      # small panels near the band
+    + [(-90, -90, 0.925)]                                           # flat base for the thruster
+    + [(-90, -52, 0.93), (-16, -54, 0.932), (58, -50, 0.93)]       # big bowl panels
+    + [(-90 + 22.5 + 45 * k, -32, 0.958) for k in range(4)]        # mid bowl
+    + [(-90 + 20 * k, -18, 0.976) for k in range(10)]              # small panels near the band
+)
+
+
 def facet_ball(bm):
-    """Irregular faceted ball: convex hull of jittered, thinned points on a sphere, then near-flat
-    neighbours merged. Panels come out in mixed sizes and shapes, like the reference (not an icosphere)."""
-    rnd = random.Random(P["facet_seed"])
-    n = P["facet_points"]
-    pts = []
-    for i in range(n):
-        y = 1 - 2 * (i + 0.5) / n
-        r = math.sqrt(1 - y * y)
-        a = i * math.pi * (3 - math.sqrt(5)) + rnd.uniform(-0.35, 0.35)
-        x, z = r * math.cos(a), r * math.sin(a)
-        if x < 0:
-            continue  # build the right half only, then mirror: irregular but symmetric, like a designed shell
-        if rnd.random() < P["facet_drop"] and abs(y) < 0.85:
-            continue  # gaps make some panels much bigger than others
-        pts.append(Vector((x, z, y)).normalized())
-    pts += [Vector((-v.x, v.y, v.z)) for v in pts if v.x > 0.02]
-    pts += [Vector((0, 0, 1)), Vector((0, 0, -1))]  # flat-ish crown and base instead of a spike
-    for v in pts:
-        bm.verts.new(v)
-    bmesh.ops.convex_hull(bm, input=bm.verts[:])
-    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(P["facet_merge"]), verts=bm.verts[:], edges=bm.edges[:])
-    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 5])  # keep panels mostly 3-5 sided
+    """Designed faceted ball: a sphere cut by the PANELS planes, so every panel is placed on purpose."""
+    bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.6)  # oversized: only the panel planes survive
+    seen = set()
+    for az, el, d in PANELS:
+        for a in (az, 180 - az):
+            key = (round(a % 360, 3), el)
+            if key in seen:
+                continue
+            seen.add(key)
+            n = Vector((math.cos(math.radians(el)) * math.cos(math.radians(a)),
+                        math.cos(math.radians(el)) * math.sin(math.radians(a)), math.sin(math.radians(el))))
+            res = bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=n * d, plane_no=n,
+                                         clear_outer=True)
+            cut = [e for e in res["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
+            if cut:
+                bmesh.ops.holes_fill(bm, edges=cut)
+    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(1), verts=bm.verts[:], edges=bm.edges[:])
 
 
 def shell(name, keep_above, z, scale_xy, material, parent):
@@ -134,8 +150,9 @@ def shell(name, keep_above, z, scale_xy, material, parent):
     cut = [e for e in res["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
     bmesh.ops.holes_fill(bm, edges=cut)
     bmesh.ops.scale(bm, vec=(scale_xy, scale_xy, 1), verts=bm.verts)
+    print(f"LUNO: {name} faces={len(bm.faces)} max radius={max(v.co.length for v in bm.verts):.3f}")
     o = obj_from_bm(name, bm, material, parent)
-    bevel(o, 0.015, segments=3, angle=5)
+    bevel(o, 0.012, segments=3, angle=5)
     return o
 
 
@@ -259,6 +276,14 @@ def blade(name, a0, a1, material, parent):
     bm.faces.new(rows[0][::-1])
     bm.faces.new(rows[-1])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # UVs for brushed metal (KHR_materials_anisotropy): u runs along the arc, v across the profile.
+    uv = bm.loops.layers.uv.new("UVMap")
+    where = {v: (i / n, k) for i, ring in enumerate(rows) for k, v in enumerate(ring)}
+    for f in bm.faces:
+        ks = {where[v][1] for v in f.verts}
+        for loop in f.loops:
+            u, k = where[loop.vert]
+            loop[uv].uv = (u, (4 if k == 0 and 3 in ks and len(f.verts) == 4 else k) / 4)  # close the profile seam
     o = obj_from_bm(name, bm, material, parent)
     for p in o.data.polygons:
         p.use_smooth = True
@@ -298,6 +323,66 @@ def visor_trim(material, parent, vz):
     return o
 
 
+def visor_seam(material, parent, vz):
+    """Dark gasket wall just outside the visor where it sinks into the shell: reads as an inset seam."""
+    w, h, r = P["visor_w"] + 0.04, P["visor_h"] + 0.035, P["visor_r"] + 0.02
+    bm = bmesh.new()
+    front = [bm.verts.new((x, P["visor_y"] + 0.012, z)) for x, z in rounded_rect(w, h, r, seg=12)]
+    back = [bm.verts.new((x, P["visor_y"] + 0.22, z)) for x, z in rounded_rect(w, h, r, seg=12)]
+    k = len(front)
+    for j in range(k):
+        bm.faces.new((front[j], back[j], back[(j + 1) % k], front[(j + 1) % k]))
+    bmesh.ops.subdivide_edges(bm, edges=[e for e in bm.edges if abs(e.verts[0].co.y - e.verts[1].co.y) < 1e-6 and e.calc_length() > 0.08], cuts=16)
+    wrap(bm, P["visor_w"] / 2)
+    for f in bm.faces:  # outward-facing wall (single-sided material)
+        f.normal_update()
+        c = f.calc_center_median()
+        if f.normal.dot(Vector((c.x, 0, c.z - 0.0))) < 0:
+            f.normal_flip()
+    o = obj_from_bm("Luno_VisorSeam", bm, material, parent)
+    o.location.z = vz
+    return o
+
+
+def pip(cap, material):
+    """Tiny mint status light on the back of the cap. A sibling of Luno_ShellTop, not a child: meshopt
+    quantization would move a parent node's mesh into an unnamed child. The scene can cap.attach() it."""
+    me = cap.data
+    tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices[:] for p in me.polygons])
+    hit, n, _, _ = tree.ray_cast(Vector((0, 3, 0.46)), Vector((0, -1, 0)))
+    x = Vector((1, 0, 0))
+    up = n.cross(x).normalized()
+    if up.z < 0:
+        up = -up
+    bm = bmesh.new()
+    face = bm.faces.new([bm.verts.new(hit + n * 0.0025 + x * px + up * pz) for px, pz in rounded_rect(0.07, 0.018, 0.009, seg=4)])
+    face.normal_update()
+    if face.normal.dot(n) < 0:
+        face.normal_flip()
+    ext = bmesh.ops.extrude_face_region(bm, geom=[face])
+    bmesh.ops.translate(bm, vec=-n * 0.008, verts=[v for v in ext["geom"] if isinstance(v, bmesh.types.BMVert)])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return obj_from_bm("Luno_Pip", bm, material, cap.parent)
+
+
+def apply_modifiers(o):
+    if o.modifiers:
+        me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        o.modifiers.clear()
+        o.data = me
+
+
+def merge(name, names):
+    """Join static meshes that share a material into one node: one draw call instead of several."""
+    objs = [bpy.data.objects[n] for n in names]
+    for o in objs:
+        apply_modifiers(o)
+    with bpy.context.temp_override(active_object=objs[0], selected_editable_objects=objs):
+        bpy.ops.object.join()
+    objs[0].name = objs[0].data.name = name
+    return objs[0]
+
+
 def light(i, angle_deg, material, parent):
     R = P["ring_radius"] - 0.012
     a = math.radians(angle_deg)
@@ -317,12 +402,14 @@ def build():
         visor=mat("Visor", COLORS["visor"], rough=0.2, coat=0.6),
         glass=mat("Glass", COLORS["glass"], rough=0.05, coat=1.0),
         metal=mat("Metal", COLORS["metal"], metallic=1.0, rough=0.18),
+        brushed=mat("BrushedMetal", COLORS["metal"], metallic=1.0, rough=0.26, aniso=0.6),
         mint=mat("Mint", COLORS["mint"], emission=4.0),
         eyes=mat("Eyes", (0, 0, 0)),
     )
     root = empty("Luno")
     body = empty("Luno_Body", root)
-    shell("Luno_ShellTop", True, P["split_top"], P["top_overhang"], M["shell"], body)
+    cap = shell("Luno_ShellTop", True, P["split_top"], P["top_overhang"], M["shell"], body)
+    pip(cap, M["mint"])
     shell("Luno_ShellBottom", False, P["split_bottom"], 1.0, M["shell"], body)
     band(M["band"], body)
     r = P["band_radius"]
@@ -339,6 +426,7 @@ def build():
     vis = slab("Luno_Visor", P["visor_w"], P["visor_h"], P["visor_r"], P["visor_y"], P["visor_depth"], M["visor"], body, bev=0.045)
     gl = slab("Luno_Glass", P["visor_w"] * 0.91, P["visor_h"] * 0.86, P["visor_r"] * 0.82, P["visor_y"] - 0.008, 0.02, M["glass"], body, bev=0.012)
     visor_trim(M["metal"], body, vz)
+    visor_seam(M["band"], body, vz)
     # Seam light under the top shell: hidden when closed, glows when the "skull" lifts.
     torus("Luno_SeamGlow", P["band_radius"] + 0.02, 0.014, P["split_top"] + 0.004, M["mint"], body, seg=64, rseg=6)
     eyes = eyes_plane(M["eyes"], body)
@@ -349,15 +437,20 @@ def build():
     ring.rotation_euler = (math.radians(P["ring_tilt"][0]), math.radians(P["ring_tilt"][1]), 0)
     spin = empty("Luno_RingSpin", ring)
     for i, (a0, a1) in enumerate(P["blades"]):
-        blade(f"Luno_Blade_{i}", a0, a1, M["metal"], spin)
+        blade(f"Luno_Blade_{i}", a0, a1, M["brushed"], spin)
         blade_details(i, a0, a1, M, spin)
     (a0, a1), (b0, b1) = P["blades"]
     for i, a in enumerate((a0 + 0.18 * (a1 - a0), a1 - 0.18 * (a1 - a0), b1 - 0.22 * (b1 - b0))):
         light(i, a, M["mint"], spin)
+    # Fewer draw calls: static parts that share a material become one node (contract nodes stay separate).
+    merge("Luno_Trim", ["Luno_TrimTop", "Luno_TrimBottom", "Luno_VisorTrim"])
+    merge("Luno_Detail", ["Luno_Thruster", "Luno_VisorSeam"])
+    merge("Luno_Blade", ["Luno_Blade_0", "Luno_Blade_1"])
+    merge("Luno_BladeEdge", ["Luno_BladeEdge_0", "Luno_BladeEdge_1"])
     return root
 
 
-AO_PARTS = ["Luno_ShellTop", "Luno_ShellBottom", "Luno_Band", "Luno_Visor", "Luno_Thruster"]
+AO_PARTS = ["Luno_ShellTop", "Luno_ShellBottom", "Luno_Band", "Luno_Visor", "Luno_Detail"]
 
 
 def bake_ao():
@@ -366,6 +459,10 @@ def bake_ao():
     scn.render.engine = "CYCLES"
     scn.cycles.device = "CPU"
     scn.cycles.samples = 128
+    scn.cycles.seed = 0
+    scn.cycles.use_animated_seed = False
+    scn.render.threads_mode = "FIXED"  # same tiles every run -> same noise
+    scn.render.threads = 8
     w = bpy.data.worlds.new("BakeWorld")
     scn.world = w
     w.light_settings.distance = 0.35  # crevice-scale AO, not whole-object darkening
@@ -374,7 +471,7 @@ def bake_ao():
         bpy.context.view_layer.objects.active = o
         for m in list(o.modifiers):
             bpy.ops.object.modifier_apply(modifier=m.name)
-        o.data.color_attributes.new("AO", "BYTE_COLOR", "POINT")  # POINT keeps vertex count low
+        o.data.color_attributes.new("AO", "BYTE_COLOR", "POINT")  # POINT keeps vertex count low and AO smooth
         o.data.color_attributes.active_color_name = "AO"
     hidden = [o for o in bpy.data.objects if o.name.startswith(("Luno_Blade", "Luno_Glow", "Luno_Light"))]
     for o in hidden:
@@ -385,9 +482,23 @@ def bake_ao():
         o.select_set(True)
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.bake(type="AO")
-        for d in o.data.color_attributes["AO"].data:
-            a = 1 - 0.7 * (1 - d.color[0])  # keep a 30% floor so it stays subtle
+        sign = {"Luno_ShellTop": -1, "Luno_ShellBottom": 1}.get(o.name)
+        k = 0.45 if sign else 0.7  # shells: soft AO so they still read as #f4f3f0 white
+        ao = o.data.color_attributes["AO"].data
+        for d in ao:
+            a = 1 - k * (1 - d.color[0])
             d.color = (a, a, a, 1)
+        if sign:
+            # Seam line: copy AO to a per-corner layer and paint the faces meeting the band (cap underside,
+            # bowl top) near-black. Done after the bake so the thin bevel strips keep smooth per-vertex AO.
+            col = o.data.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+            for poly in o.data.polygons:
+                dark = poly.normal.z * sign > 0.5
+                for li in poly.loop_indices:
+                    col.data[li].color = (0.06, 0.06, 0.06, 1) if dark else ao[o.data.loops[li].vertex_index].color
+            o.data.color_attributes.remove(o.data.color_attributes["AO"])  # export one layer: COLOR_0
+            o.data.color_attributes.active_color_name = "Col"
+            o.data.color_attributes.render_color_index = o.data.color_attributes.active_color_index
     for o in hidden:
         o.hide_render = False
 
@@ -432,7 +543,7 @@ def stage(preview_dir):
     scn.render.resolution_x = scn.render.resolution_y = 800
     scn.render.film_transparent = False
     os.makedirs(preview_dir, exist_ok=True)
-    for name, pos in (("hero", (-2.8, -9.5, 2.2)), ("front", (0, -10, 0.6)), ("side", (10, 0, 0.6)), ("top", (0, -0.01, 10))):
+    for name, pos in (("hero", (-2.8, -9.5, 2.2)), ("front", (0, -10, 0.6)), ("side", (10, 0, 0.6)), ("top", (0, -0.01, 10)), ("back", (1.5, 9.5, 2.5))):
         cam.location = pos
         cam.rotation_euler = (Vector((0, 0, 0)) - Vector(pos)).to_track_quat("-Z", "Y").to_euler()
         scn.render.filepath = os.path.join(preview_dir, f"{name}.png")
@@ -473,7 +584,7 @@ def export(path):
             o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
                               export_apply=True, export_yup=True, export_cameras=False, export_lights=False,
-                              export_vertex_color="ACTIVE")
+                              export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_tangents=True)  # tangents for blade anisotropy (also lands on Luno_Eyes, harmless)
 
 
 if __name__ == "__main__":
