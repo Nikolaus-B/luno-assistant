@@ -4,7 +4,7 @@
 // Luno_Body, Luno_ShellTop, Luno_Band, Luno_Eyes, Luno_SeamGlow, Luno_ThrusterGlow, Luno_Glow_0..1,
 // Luno_Ring > Luno_RingSpin, Luno_Light_0..2.
 import { Canvas, useFrame, useLoader, useThree, type ThreeEvent } from '@react-three/fiber';
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as THREE from 'three';
@@ -17,6 +17,9 @@ const WARN = new THREE.Color('#ff8a7a');
 const { damp, clamp, smoothstep } = THREE.MathUtils;
 const ease = (x: number) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
 const easeInOut = (x: number) => smoothstep(x, 0, 1);
+// Pose held while the canvas fades in over the poster (matches the .luno-canvas/.luno-poster CSS timings).
+const HOLD = 0.4;
+const SIDES = [-1, 1];
 
 // Eye shapes: [dot, wide, arc, x, loading, wink, sleepy]
 const N_SHAPES = 7;
@@ -98,12 +101,12 @@ function Environment() {
   return null;
 }
 
-function Robot({ onReady }: { onReady: () => void }) {
+type Props = { onReady: () => void; active: boolean; floor: RefObject<HTMLDivElement | null> };
+
+function Robot({ onReady, active, floor }: Props) {
   const root = useRef<THREE.Group>(null!);
   const tilt = useRef<THREE.Group>(null!);
   const ring = useRef<THREE.Group>(null!);
-  const shadow = useRef<THREE.Mesh>(null!);
-  const pool = useRef<THREE.Mesh>(null!);
   const gltf = useLoader(GLTFLoader, '/luno.glb', (l) => l.setMeshoptDecoder(MeshoptDecoder));
 
   // Eyes are drawn on a small canvas; redrawn at most 30 times a second and only when something changed.
@@ -114,7 +117,7 @@ function Robot({ onReady }: { onReady: () => void }) {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.flipY = false; // glTF UV convention
-    return { canvas, ctx: canvas.getContext('2d')!, tex, last: '', at: -1 };
+    return { canvas, ctx: canvas.getContext('2d')!, tex, key: new Float32Array(N_SHAPES + 6), cur: new Float32Array(N_SHAPES + 6), at: -1 };
   }, []);
 
   const mats = useMemo(() => {
@@ -123,10 +126,9 @@ function Robot({ onReady }: { onReady: () => void }) {
       lights: [basic(), basic(), basic()],
       rail: basic(),
       seam: new THREE.MeshBasicMaterial({ color: MINT.clone(), toneMapped: false, transparent: true }),
-      eyes: new THREE.MeshBasicMaterial({ map: eyes.tex, transparent: true, toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false }),
+      // Normal (not additive) blending: over a bright glass reflection an additive eye washed out to white.
+      eyes: new THREE.MeshBasicMaterial({ map: eyes.tex, transparent: true, toneMapped: false, depthWrite: false }),
       halo: radialTexture([[0, 'rgba(255,255,255,1)'], [0.25, 'rgba(255,255,255,0.45)'], [1, 'rgba(255,255,255,0)']]),
-      shadowTex: radialTexture([[0, 'rgba(0,0,0,0.55)'], [0.5, 'rgba(0,0,0,0.18)'], [1, 'rgba(0,0,0,0)']]),
-      poolTex: radialTexture([[0, 'rgba(147,217,187,0.9)'], [0.45, 'rgba(147,217,187,0.25)'], [1, 'rgba(147,217,187,0)']]),
       // Downward thruster beam: brightest at the nozzle, fading with distance and at grazing angles.
       beam: new THREE.ShaderMaterial({
         transparent: true,
@@ -154,7 +156,7 @@ function Robot({ onReady }: { onReady: () => void }) {
   useEffect(() => () => {
     eyes.tex.dispose();
     [...mats.lights, mats.rail, mats.seam, mats.eyes, mats.beam].forEach((m) => m.dispose());
-    [mats.halo, mats.shadowTex, mats.poolTex].forEach((t) => t.dispose());
+    mats.halo.dispose();
     mats.sprites.forEach((sp) => sp.material.dispose());
   }, [eyes, mats]);
 
@@ -198,34 +200,51 @@ function Robot({ onReady }: { onReady: () => void }) {
     // Pearl-white shell: clearcoat plus a faint thin-film shimmer that shifts with the viewing angle.
     for (const n of ['Luno_ShellTop', 'Luno_ShellBottom']) {
       const m = (node(n) as THREE.Mesh).material as THREE.MeshPhysicalMaterial;
-      Object.assign(m, { roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.06, iridescence: 0.45, iridescenceIOR: 1.35 });
-      m.iridescenceThicknessRange = [120, 420];
+      // Clearcoat 0.5 (not 1): at grazing angles a full coat mirrored the dark studio room as a speckled
+      // dark outline along the crown.
+      Object.assign(m, { roughness: 0.3, clearcoat: 0.5, clearcoatRoughness: 0.2, iridescence: 0.45, iridescenceIOR: 1.35 });
+      m.iridescenceThicknessMinimum = 120;
+      m.iridescenceThicknessMaximum = 420;
       m.color.set('#f4f3f0');
       m.needsUpdate = true;
     }
     // Softer reflections on the glass so the studio strips don't wash out an eye.
     const glass = (node('Luno_Glass') as THREE.Mesh).material as THREE.MeshStandardMaterial;
     glass.envMapIntensity = 0.45;
+    // The visor behind the glass mirrored the warm key card as a bright strip right over the left eye.
+    const visor = gltf.scene.getObjectByName('Luno_Visor') as THREE.Mesh | undefined;
+    if (visor) (visor.material as THREE.MeshStandardMaterial).envMapIntensity = 0; // the glass in front keeps the gloss
     const cap = node('Luno_ShellTop');
+    // The status pip is a sibling in the GLB (meshopt quantization); ride on the cap so it lifts and turns with it.
+    const pip = gltf.scene.getObjectByName('Luno_Pip') as THREE.Mesh | undefined;
+    if (pip) {
+      if (pip.parent !== cap) cap.attach(pip);
+      pip.material = mats.rail;
+    }
     return { body: node('Luno_Body'), ring: node('Luno_Ring'), spin: node('Luno_RingSpin'), cap, capY: cap.position.y, band: node('Luno_Band') };
   }, [gltf, mats]);
 
   // Compile every shader off the main thread (KHR_parallel_shader_compile where available) while the
   // render loop is paused, then start rendering and fade the poster out. Avoids one long blocking frame.
-  const { gl, scene, camera, setFrameloop } = useThree();
+  const { gl, scene, camera, setFrameloop, invalidate } = useThree();
+  const live = useRef({ active, started: false });
+  live.current.active = active;
   useEffect(() => {
     let alive = true;
-    let id = 0;
+    let id = 0, id2 = 0;
     const start = () => {
       if (!alive) return;
       alive = false;
-      setFrameloop('always');
-      id = requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          luno.introAt = performance.now(); // the entrance starts the moment the 3D appears
+      live.current.started = true;
+      invalidate(); // first frame even if the loop below stays on demand (off-screen, reduced motion)
+      // rAF never fires in a hidden tab, so a page loaded in the background reveals (and starts the
+      // entrance) only once it is actually visible.
+      id = requestAnimationFrame(() => {
+        id2 = requestAnimationFrame(() => {
+          luno.introAt = performance.now();
           onReady();
-        }),
-      );
+        });
+      });
     };
     gl.compileAsync(scene, camera).catch(() => {}).then(start);
     const fallback = setTimeout(start, 1200); // never wait longer than this
@@ -234,8 +253,35 @@ function Robot({ onReady }: { onReady: () => void }) {
       alive = false;
       cleanup();
       cancelAnimationFrame(id);
+      cancelAnimationFrame(id2);
     };
-  }, [gl, scene, camera, setFrameloop, onReady]);
+  }, [gl, scene, camera, setFrameloop, invalidate, onReady]);
+
+  // Full loop only when Luno is on screen and moving. Off-screen: nothing renders. Reduced motion or
+  // paused: render on demand, when something Luno reacts to changes (useFrame keeps it going while
+  // that change settles). setFrameloop restarts R3F's clock, which is why time below is our own.
+  useEffect(() => {
+    let id = 0, mode = '';
+    const seen = { mood: '', x: 0, y: 0, keys: 0, wink: 0, glance: 0, sleepy: false, intro: 0 };
+    const tick = () => {
+      id = requestAnimationFrame(tick);
+      if (!live.current.started) return;
+      const want = live.current.active && !luno.reducedMotion ? 'always' : 'demand';
+      if (want !== mode) {
+        mode = want;
+        setFrameloop(want);
+        invalidate();
+      }
+      if (want === 'always' || !live.current.active) return;
+      if (seen.mood !== luno.mood || seen.x !== luno.look.x || seen.y !== luno.look.y || seen.keys !== luno.keystrokes ||
+          seen.wink !== luno.winkAt || seen.glance !== luno.glanceAt || seen.sleepy !== luno.sleepy || seen.intro !== luno.introAt) {
+        Object.assign(seen, { mood: luno.mood, x: luno.look.x, y: luno.look.y, keys: luno.keystrokes, wink: luno.winkAt, glance: luno.glanceAt, sleepy: luno.sleepy, intro: luno.introAt });
+        invalidate();
+      }
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [setFrameloop, invalidate]);
 
   const s = useRef({
     mood: 'idle' as Mood,
@@ -245,6 +291,7 @@ function Robot({ onReady }: { onReady: () => void }) {
     winkSeen: 0,
     glanceSeen: 0,
     introSeen: 0,
+    introT: -1e9,
     lift: 0,
     sleep: 0,
     think: 0,
@@ -257,7 +304,9 @@ function Robot({ onReady }: { onReady: () => void }) {
     lookX: 0,
     lookY: 0,
     ringSpin: 0,
-    ringSpeed: 0.35,
+    ringSpeed: luno.reducedMotion ? 0 : 0.35,
+    amp: luno.reducedMotion ? 0 : 1,
+    idle: false,
     ringTilt: 0,
     bandSpeed: 0,
     warn: 0,
@@ -271,6 +320,8 @@ function Robot({ onReady }: { onReady: () => void }) {
     ripples: [] as { u: number; v: number; t0: number }[],
     pokes: [] as number[],
     now: 0,
+    floorK: 1,
+    floorO: 0.75,
     base: 1,
     pos: new THREE.Vector3(),
   });
@@ -279,6 +330,7 @@ function Robot({ onReady }: { onReady: () => void }) {
     const st = s.current;
     st.react = kind;
     st.reactAt = st.now;
+    invalidate();
   }
 
   // Five pokes within three seconds: Luno gets dizzy and says so.
@@ -307,6 +359,7 @@ function Robot({ onReady }: { onReady: () => void }) {
     } else if (part === 'blade') {
       if (!rm) st.spinBoost = 9;
       st.flash = 1;
+      invalidate();
       sfx.whoosh();
     } else {
       if (!rm) {
@@ -320,11 +373,15 @@ function Robot({ onReady }: { onReady: () => void }) {
 
   useEffect(() => () => void (document.body.style.cursor = ''), []);
 
-  useFrame((state, dt) => {
-    dt = Math.min(dt, 1 / 20); // avoid jumps after a tab switch
-    const t = state.clock.elapsedTime;
+  useFrame((_, raw) => {
     const st = s.current;
-    st.now = t;
+    // Real time (so a slow device isn't slow motion), capped only so a resume can't leap ahead. After an
+    // on-demand idle the gap isn't elapsed time: a tap's reaction must start from now, not lose the gap.
+    const dt = st.idle ? 1 / 60 : Math.min(raw, 0.25);
+    st.idle = false;
+    const sdt = Math.min(dt, 1 / 20); // springs are explicit Euler: keep their step small
+    // Our own clock: advances only while rendering, so a pause never jumps any wave or timer.
+    const t = (st.now += dt);
     const rm = luno.reducedMotion;
     if (st.react && t - st.reactAt > REACT_TIME[st.react]) st.react = null;
     if (luno.winkAt !== st.winkSeen) {
@@ -346,13 +403,16 @@ function Robot({ onReady }: { onReady: () => void }) {
 
     // Entrance, from the moment the 3D appears: eyes closed, a small dip, rise with overshoot while the
     // blades spin up, eyes open, a glance down and aside, then eye contact with the visitor, settle.
-    const it = luno.introAt ? (performance.now() - luno.introAt) / 1000 : -1;
-    const intro = !rm && it >= 0 && it < 1.6;
-    if (luno.introAt !== st.introSeen && it >= 0) {
+    // Intro time runs on frames, not wall time, so a pause (hidden tab, scrolled away) can't skip it.
+    if (luno.introAt !== st.introSeen) {
       st.introSeen = luno.introAt;
-      if (!rm) st.spinBoost = 7;
+      st.introT = -HOLD;
     }
-    let introY = 0, introS = 1, eyesClosed = false;
+    if (st.introT < 0 && st.introT + dt >= 0 && !rm) st.spinBoost = 7;
+    const it = (st.introT += dt);
+    const pre = !rm && it < 0; // still matching the poster: rest pose, no hover
+    const intro = !rm && it >= 0 && it < 1.6;
+    let introY = 0, introS = 1;
     if (intro) {
       if (it < 0.25) {
         introY = -0.12 * ease(it / 0.25);
@@ -362,7 +422,6 @@ function Robot({ onReady }: { onReady: () => void }) {
         introY = -0.12 + 0.24 * u;
         introS = 0.97 + 0.03 * u;
       } else introY = 0.12 * (1 - easeInOut((it - 0.8) / 0.5));
-      eyesClosed = it < 0.4;
       if (it > 0.75 && it < 1.25 && !st.react) react('glance');
     }
     const lookTX = intro ? (it < 0.75 ? -0.3 : 0) : luno.look.x;
@@ -377,8 +436,9 @@ function Robot({ onReady }: { onReady: () => void }) {
     st.flick = damp(st.flick, 0, 10, dt);
 
     // Hover: a running phase so the sleepy slow-down never jumps the wave.
-    st.phase += dt * (1.5 - st.sleep * 0.7);
-    const bob = rm ? 0 : Math.sin(st.phase) * (0.07 - st.sleep * 0.03) - st.sleep * 0.06;
+    if (!pre) st.phase += dt * (1.5 - st.sleep * 0.7);
+    st.amp = damp(st.amp, rm ? 0 : 1, 4, dt); // pausing settles the hover instead of snapping it
+    const bob = st.amp * (Math.sin(st.phase) * (0.07 - st.sleep * 0.03) - st.sleep * 0.06);
     let ox = 0, oz = 0, scale = 1;
     if (!rm && mood === 'happy' && age < 0.9) {
       // One small orbit loop, eased in and out.
@@ -390,10 +450,10 @@ function Robot({ onReady }: { onReady: () => void }) {
     }
     if (!rm && mood === 'error' && age < 0.5) ox = Math.sin(age * 55) * 0.05 * (1 - age / 0.5);
     // Boop springs: hop and squash.
-    st.hopV += (-60 * st.hopY - 8 * st.hopV) * dt;
-    st.hopY += st.hopV * dt;
-    st.sqV += (-300 * st.sq - 18 * st.sqV) * dt;
-    st.sq += st.sqV * dt;
+    st.hopV += (-60 * st.hopY - 8 * st.hopV) * sdt;
+    st.hopY += st.hopV * sdt;
+    st.sqV += (-300 * st.sq - 18 * st.sqV) * sdt;
+    st.sq += st.sqV * sdt;
     const y = bob + Math.max(0, st.hopY) + introY;
     st.pos.set(damp(st.pos.x, ox, 14, dt), y, damp(st.pos.z, oz, 14, dt));
     root.current.position.copy(st.pos);
@@ -401,15 +461,24 @@ function Robot({ onReady }: { onReady: () => void }) {
     const sy = 1 + st.sq * 0.08, sx = 1 - st.sq * 0.05;
     root.current.scale.set(st.base * sx, st.base * sy, st.base * sx);
 
-    // Shadow and thruster pool on the "floor" react to height.
+    // Floor shadow (CSS, outside the canvas) reacts to height: higher = smaller and fainter.
     const h = clamp(1 - y * 2, 0.4, 1.4);
-    (shadow.current.material as THREE.MeshBasicMaterial).opacity = 0.45 * h * (1 - st.sleep * 0.3);
-    shadow.current.scale.setScalar(2.4 * (1.2 - h * 0.2));
-    (pool.current.material as THREE.MeshBasicMaterial).opacity = 0.35 * h * (1 - st.sleep * 0.6);
+    const fk = 1.2 - h * 0.2, fo = Math.min(1, 0.75 * h * (1 - st.sleep * 0.4));
+    const fl = floor.current;
+    // Thresholds: ~2 px of scale, 2% opacity — invisible steps, about 10 style writes a second.
+    if (fl && (Math.abs(fk - st.floorK) > 0.006 || Math.abs(fo - st.floorO) > 0.02)) {
+      st.floorK = fk;
+      st.floorO = fo;
+      fl.style.transform = `translate(-50%, -50%) scale(${fk.toFixed(3)})`;
+      fl.style.opacity = fo.toFixed(3);
+    }
 
     const lean = mood === 'listening' ? 1 : mood === 'thinking' ? -0.4 : 0;
-    tilt.current.rotation.y = damp(tilt.current.rotation.y, st.lookX * 0.32, 5, dt);
-    tilt.current.rotation.x = damp(tilt.current.rotation.x, -0.17 + st.lookY * 0.25 + lean * 0.06, 5, dt);
+    tilt.current.rotation.y = damp(tilt.current.rotation.y, rm ? 0 : st.lookX * 0.32, 5, dt);
+    // The poster is untilted, so the forward tilt comes in with the entrance. Reduced motion keeps the
+    // poster's pose (its crossfade is a pure dissolve); pausing mid-motion eases back to it.
+    const tiltX = pre || rm ? 0 : -0.17 + st.lookY * 0.25 + lean * 0.06;
+    tilt.current.rotation.x = damp(tilt.current.rotation.x, tiltX, 5, dt);
     const shiver = !rm && st.react === 'tickle' ? Math.sin(t * 60) * 0.03 * (1 - (t - st.reactAt) / REACT_TIME.tickle) : 0;
     tilt.current.rotation.z = damp(tilt.current.rotation.z, rm ? 0 : Math.sin(t * 0.7) * 0.03 - st.lookX * 0.05, 4, dt);
     parts.body.rotation.y = shiver * 0.3; // applied on the child so it doesn't feed back into the damping
@@ -434,11 +503,11 @@ function Robot({ onReady }: { onReady: () => void }) {
     ring.current.rotation.x = st.lag;
 
     const speed = 0.35 + 2.05 * st.think + (mood === 'error' ? 2.85 : mood === 'happy' ? 1.05 : 0);
-    st.ringSpeed = damp(st.ringSpeed, rm ? 0.15 : speed * (1 - st.sleep * 0.8), 3, dt);
+    st.ringSpeed = damp(st.ringSpeed, rm ? 0 : speed * (1 - st.sleep * 0.8), 3, dt);
     st.spinBoost = damp(st.spinBoost, 0, 1.6, dt); // flicked blades coast to a stop
-    st.ringSpin += (st.ringSpeed + st.spinBoost) * dt;
+    if (!pre) st.ringSpin += (st.ringSpeed + st.spinBoost) * dt;
     st.flash = damp(st.flash, 0, 4, dt);
-    st.ringTilt = damp(st.ringTilt, 0.32 * st.think + (mood === 'listening' ? -st.lookX * 0.15 : 0), 4, dt);
+    st.ringTilt = damp(st.ringTilt, rm ? 0 : 0.32 * st.think + (mood === 'listening' ? -st.lookX * 0.15 : 0), 4, dt);
     ring.current.rotation.z = st.ringTilt;
     parts.spin.rotation.y = st.ringSpin;
 
@@ -481,36 +550,60 @@ function Robot({ onReady }: { onReady: () => void }) {
       st.nextBlink = t + 3 + Math.random() * 3;
     }
     let blink = rm || b >= 1 ? 1 : Math.max(0.08, Math.abs(b * 2 - 1));
-    if (eyesClosed) blink = 0.08;
-    else if (intro && it < 0.55) blink = Math.max(0.08, (it - 0.4) / 0.15); // eyes open slowly
+    // Entrance: eyes shut quickly, stay shut through the dip, open slowly on the rise.
+    if (intro && it < 0.55) blink = it < 0.1 ? 1 - it * 9.2 : Math.max(0.08, (it - 0.4) / 0.15);
     drawEyes(st, t, rm, blink);
+
+    // On-demand loop (reduced motion / paused): keep rendering only until what changed has settled.
+    if (rm) {
+      const e = 1e-3;
+      const settling = st.react || st.ripples.length || mood === 'thinking' || st.flash > e || st.flick > e ||
+        Math.abs(st.sleep - (luno.sleepy && !st.react ? 1 : 0)) > e || st.think > e ||
+        Math.abs(st.warn - (mood === 'error' ? 1 : 0)) > e || Math.abs(st.lookX - lookTX) > e || Math.abs(st.lookY - lookTY) > e ||
+        st.ringSpeed > e || st.bandSpeed > e || st.spinBoost > e || Math.abs(st.lift) > e || Math.abs(st.base - 1) > e ||
+        st.amp > e || Math.abs(st.lag) > e || Math.abs(st.ringTilt) > e || Math.abs(st.pos.x) > e || Math.abs(st.pos.z) > e ||
+        Math.abs(tilt.current.rotation.x) > e || Math.abs(tilt.current.rotation.y) > e || Math.abs(tilt.current.rotation.z) > e;
+      if (settling) invalidate();
+      else st.idle = true;
+    }
   });
 
   function drawEyes(st: typeof s.current, t: number, rm: boolean, blink: number) {
     if (st.ripples.length && t - st.ripples[0].t0 >= 0.9) st.ripples = st.ripples.filter((r) => t - r.t0 < 0.9);
-    if (t - eyes.at < 1 / 30 && blink === 1 && !st.ripples.length) return;
+    if (!rm && t - eyes.at < 1 / 30 && blink === 1 && !st.ripples.length) return; // on demand, every frame counts
     const speaking = st.mood === 'speaking' && !rm ? 1 + Math.sin(t * 14) * 0.06 : 1;
     const lx = st.lookX * 34 + st.flick * 6;
     const ly = st.lookY * 22;
     const thinkPhase = Math.floor(t * 4) % 3;
-    const key = `${st.ripples.length ? t.toFixed(2) : ''}|${st.shape.join()}|${blink.toFixed(2)}|${speaking.toFixed(2)}|${lx.toFixed(0)}|${ly.toFixed(0)}|${thinkPhase}|${st.warn.toFixed(2)}`;
-    if (key === eyes.last) return;
-    eyes.last = key;
+    // Redraw only if something visible changed (compared at display precision, without allocating).
+    const { key, cur } = eyes;
+    for (let i = 0; i < N_SHAPES; i++) cur[i] = Math.round(st.shape[i] * 100);
+    cur[N_SHAPES] = Math.round(blink * 100);
+    cur[N_SHAPES + 1] = Math.round(speaking * 100);
+    cur[N_SHAPES + 2] = Math.round(lx);
+    cur[N_SHAPES + 3] = Math.round(ly);
+    cur[N_SHAPES + 4] = thinkPhase;
+    cur[N_SHAPES + 5] = Math.round(st.warn * 100);
+    let same = !st.ripples.length;
+    for (let i = 0; i < cur.length; i++) if (cur[i] !== key[i]) same = false;
+    if (same) return;
+    key.set(cur);
     eyes.at = t;
 
     const { ctx, canvas } = eyes;
     const W = canvas.width, H = canvas.height;
     ctx.clearRect(0, 0, W, H);
-    const col = `rgb(${Math.round(147 + 108 * st.warn)},${Math.round(217 - 79 * st.warn)},${Math.round(187 - 65 * st.warn)})`;
+    // A touch brighter than the UI mint: with normal blending this is what reads as a lit pixel.
+    const col = `rgb(${Math.round(176 + 79 * st.warn)},${Math.round(246 - 104 * st.warn)},${Math.round(214 - 88 * st.warn)})`;
     ctx.fillStyle = col;
     ctx.strokeStyle = col;
     ctx.shadowColor = col;
-    ctx.shadowBlur = 24;
+    ctx.shadowBlur = 30;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const [dot, wide, arc, x, loading, wink, sleepy] = st.shape;
     const cy = H / 2 + ly;
-    for (const side of [-1, 1]) {
+    for (const side of SIDES) {
       const cx = W / 2 + side * 78 + lx;
       const winkDot = side === 1 ? wink : 0; // wink: left eye is a chevron, right eye stays a dot
       if (dot + wide + winkDot > 0.01) {
@@ -592,24 +685,16 @@ function Robot({ onReady }: { onReady: () => void }) {
         <group ref={ring}>
           <primitive object={parts.ring} />
         </group>
-        {/* Thruster: a soft beam downward (the floor pool below sells the light). */}
+        {/* Thruster: a soft beam downward (the CSS floor glow below sells the light). */}
         <mesh position={[0, -1.45, 0]} material={mats.beam} raycast={() => {}}>
           <cylinderGeometry args={[0.55, 0.15, 0.9, 32, 1, true]} />
         </mesh>
       </group>
-      <mesh ref={shadow} position={[0, -1.9, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => {}}>
-        <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={mats.shadowTex} transparent depthWrite={false} />
-      </mesh>
-      <mesh ref={pool} position={[0, -1.89, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={1.6} raycast={() => {}}>
-        <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={mats.poolTex} transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
-      </mesh>
     </>
   );
 }
 
-export default function LunoScene({ onReady }: { onReady: () => void }) {
+export default function LunoScene(props: Props) {
   return (
     <Canvas
       frameloop="never"
@@ -625,7 +710,7 @@ export default function LunoScene({ onReady }: { onReady: () => void }) {
       <directionalLight position={[2.5, 4, 3.5]} intensity={1.4} color="#fff4e8" />
       <directionalLight position={[-3, 2, -4]} intensity={1.6} />
       <Suspense fallback={null}>
-        <Robot onReady={onReady} />
+        <Robot {...props} />
       </Suspense>
     </Canvas>
   );

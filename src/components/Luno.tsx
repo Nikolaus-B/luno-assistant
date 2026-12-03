@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { Component, memo, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Component, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Network from './Network';
 
 // 3D loads after first paint; the poster image holds the exact same box, so nothing shifts.
@@ -31,12 +31,24 @@ class Fallback extends Component<{ children: ReactNode }, { failed: boolean }> {
 function Luno({ mood }: { mood: string }) {
   const [ready, setReady] = useState(false);
   const onReady = useCallback(() => setReady(true), []);
-  const [webgl, setWebgl] = useState(false);
+  // Unknown until mounted: neither drawn (no-WebGL) nor waiting, so the network never draws, retracts, redraws.
+  const [webgl, setWebgl] = useState<boolean>();
   useEffect(() => setWebgl(hasWebGL()), []);
+  // Off-screen: stop the render loop and the CSS loops; they resume where they were.
+  const box = useRef<HTMLDivElement>(null);
+  const floor = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(true);
+  useEffect(() => {
+    const io = new IntersectionObserver(([e]) => setActive(e.isIntersecting));
+    io.observe(box.current!);
+    return () => io.disconnect();
+  }, []);
 
   return (
-    <div className="luno" data-mood={mood} data-ready={ready} data-webgl={webgl}>
+    <div className="luno" ref={box} data-mood={mood} data-ready={ready} data-webgl={webgl} data-active={active}>
       <Network />
+      {/* Floor shadow + thruster glow live in CSS so they can fade past the canvas edge. */}
+      <div className="luno-floor" ref={floor} aria-hidden="true" />
       <div className="luno-echo" aria-hidden="true">
         <span /><span /><span />
       </div>
@@ -45,7 +57,7 @@ function Luno({ mood }: { mood: string }) {
       {webgl && (
         <div className="luno-canvas" aria-hidden="true">
           <Fallback>
-            <LunoScene onReady={onReady} />
+            <LunoScene onReady={onReady} active={active} floor={floor} />
           </Fallback>
         </div>
       )}
