@@ -4,6 +4,10 @@ Run headless:
   /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup \
       --python scripts/blender/luno.py -- public/luno.glb <preview_dir>
 
+Determinism: the AO bake is seeded with fixed threads, so vertex data repeats run to run. The GLB is
+still not byte-identical: the exporter's triangle order on a couple of meshes (Luno_Pip, Luno_Trim)
+varies between runs. Same triangles, so the model looks the same.
+
 Units: body radius = 1. Blender is Z-up, front is -Y (glTF export turns this into Y-up, front +Z).
 Node names are a contract with src/components/LunoScene.tsx:
   Luno_Body (Luno_ShellTop, Luno_Pip, Luno_ShellBottom, Luno_Band, Luno_Visor, Luno_Glass, Luno_Eyes,
@@ -340,16 +344,6 @@ def visor_seam(material, parent, vz):
     return o
 
 
-def hex_screws(material, parent):
-    """Four hex-head screws on the thruster plate, between the glow ring and the rim."""
-    bm = bmesh.new()
-    for k in range(4):
-        a = math.radians(45 + 90 * k)
-        v = bmesh.ops.create_cone(bm, cap_ends=True, segments=6, radius1=0.016, radius2=0.016, depth=0.008)["verts"]
-        bmesh.ops.translate(bm, vec=(0.205 * math.cos(a), 0.205 * math.sin(a), -0.993), verts=v)
-    return obj_from_bm("Luno_Screws", bm, material, parent)
-
-
 def pip(cap, material):
     """Tiny mint status light on the back of the cap. A sibling of Luno_ShellTop, not a child: meshopt
     quantization would move a parent node's mesh into an unnamed child. The scene can cap.attach() it."""
@@ -428,7 +422,6 @@ def build():
     th = obj_from_bm("Luno_Thruster", bm, M["band"], body)
     bevel(th, 0.012, segments=2, angle=40)
     torus("Luno_ThrusterGlow", 0.17, 0.013, -0.992, M["mint"], body, seg=40, rseg=6)
-    hex_screws(M["metal"], body)
     vz = (P["split_top"] + P["split_bottom"]) / 2 + 0.01
     vis = slab("Luno_Visor", P["visor_w"], P["visor_h"], P["visor_r"], P["visor_y"], P["visor_depth"], M["visor"], body, bev=0.045)
     gl = slab("Luno_Glass", P["visor_w"] * 0.91, P["visor_h"] * 0.86, P["visor_r"] * 0.82, P["visor_y"] - 0.008, 0.02, M["glass"], body, bev=0.012)
@@ -450,7 +443,7 @@ def build():
     for i, a in enumerate((a0 + 0.18 * (a1 - a0), a1 - 0.18 * (a1 - a0), b1 - 0.22 * (b1 - b0))):
         light(i, a, M["mint"], spin)
     # Fewer draw calls: static parts that share a material become one node (contract nodes stay separate).
-    merge("Luno_Trim", ["Luno_TrimTop", "Luno_TrimBottom", "Luno_VisorTrim", "Luno_Screws"])
+    merge("Luno_Trim", ["Luno_TrimTop", "Luno_TrimBottom", "Luno_VisorTrim"])
     merge("Luno_Detail", ["Luno_Thruster", "Luno_VisorSeam"])
     merge("Luno_Blade", ["Luno_Blade_0", "Luno_Blade_1"])
     merge("Luno_BladeEdge", ["Luno_BladeEdge_0", "Luno_BladeEdge_1"])
@@ -466,6 +459,10 @@ def bake_ao():
     scn.render.engine = "CYCLES"
     scn.cycles.device = "CPU"
     scn.cycles.samples = 128
+    scn.cycles.seed = 0
+    scn.cycles.use_animated_seed = False
+    scn.render.threads_mode = "FIXED"  # same tiles every run -> same noise
+    scn.render.threads = 8
     w = bpy.data.worlds.new("BakeWorld")
     scn.world = w
     w.light_settings.distance = 0.35  # crevice-scale AO, not whole-object darkening
@@ -474,8 +471,7 @@ def bake_ao():
         bpy.context.view_layer.objects.active = o
         for m in list(o.modifiers):
             bpy.ops.object.modifier_apply(modifier=m.name)
-        # Shells bake per corner so the faces at the band seam can go dark; POINT elsewhere keeps vertex count low.
-        o.data.color_attributes.new("AO", "BYTE_COLOR", "CORNER" if o.name.startswith("Luno_Shell") else "POINT")
+        o.data.color_attributes.new("AO", "BYTE_COLOR", "POINT")  # POINT keeps vertex count low and AO smooth
         o.data.color_attributes.active_color_name = "AO"
     hidden = [o for o in bpy.data.objects if o.name.startswith(("Luno_Blade", "Luno_Glow", "Luno_Light"))]
     for o in hidden:
@@ -486,17 +482,23 @@ def bake_ao():
         o.select_set(True)
         bpy.context.view_layer.objects.active = o
         bpy.ops.object.bake(type="AO")
+        sign = {"Luno_ShellTop": -1, "Luno_ShellBottom": 1}.get(o.name)
+        k = 0.45 if sign else 0.7  # shells: soft AO so they still read as #f4f3f0 white
         ao = o.data.color_attributes["AO"].data
         for d in ao:
-            a = 1 - 0.7 * (1 - d.color[0])  # keep a 30% floor so it stays subtle
+            a = 1 - k * (1 - d.color[0])
             d.color = (a, a, a, 1)
-        # Seam line: the shell faces that meet the band (underside of the cap, top of the bowl) go near-black.
-        sign = {"Luno_ShellTop": -1, "Luno_ShellBottom": 1}.get(o.name)
         if sign:
+            # Seam line: copy AO to a per-corner layer and paint the faces meeting the band (cap underside,
+            # bowl top) near-black. Done after the bake so the thin bevel strips keep smooth per-vertex AO.
+            col = o.data.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
             for poly in o.data.polygons:
-                if poly.normal.z * sign > 0.5:
-                    for li in poly.loop_indices:
-                        ao[li].color = (0.06, 0.06, 0.06, 1)
+                dark = poly.normal.z * sign > 0.5
+                for li in poly.loop_indices:
+                    col.data[li].color = (0.06, 0.06, 0.06, 1) if dark else ao[o.data.loops[li].vertex_index].color
+            o.data.color_attributes.remove(o.data.color_attributes["AO"])  # export one layer: COLOR_0
+            o.data.color_attributes.active_color_name = "Col"
+            o.data.color_attributes.render_color_index = o.data.color_attributes.active_color_index
     for o in hidden:
         o.hide_render = False
 
@@ -582,7 +584,7 @@ def export(path):
             o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True,
                               export_apply=True, export_yup=True, export_cameras=False, export_lights=False,
-                              export_vertex_color="ACTIVE", export_tangents=True)  # tangents for blade anisotropy
+                              export_vertex_color="ACTIVE", export_all_vertex_colors=False, export_tangents=True)  # tangents for blade anisotropy (also lands on Luno_Eyes, harmless)
 
 
 if __name__ == "__main__":
