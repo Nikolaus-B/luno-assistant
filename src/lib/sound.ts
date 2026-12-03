@@ -7,6 +7,8 @@ let ctx: AudioContext | null = null;
 let enabled = false;
 let listening = false;
 let lastTick = -Infinity;
+/** A sound actually played since audio was last (re)unlocked: only then is "On" audible. */
+let heard = false;
 
 const KEY = 'luno:sound';
 // Not every gesture grants activation (touch pointerdown, Escape don't), so listen to all and keep listening.
@@ -30,6 +32,7 @@ function unlock() {
   const isNew = !ctx;
   const c = audio();
   if (!c || (!isNew && c.state === 'running')) return;
+  heard = false;
   try {
     const src = c.createBufferSource();
     src.buffer = c.createBuffer(1, 1, 22050);
@@ -58,6 +61,11 @@ export function loadSoundPref(): boolean {
   enabled = on;
   listen();
   return on;
+}
+
+/** True once a sound has really played on a running context. A saved "On" stays false until then. */
+export function soundAudible(): boolean {
+  return enabled && heard && ctx?.state === 'running';
 }
 
 /** Call from the toggle's click handler (a user gesture). Turning on confirms with a pop. */
@@ -90,6 +98,7 @@ function blip(from: number, to: number, dur: number, gain: number, type: Oscilla
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g).connect(ctx.destination);
     o.start(t);
+    heard = true;
     o.stop(t + dur + 0.02);
   } catch {}
 }

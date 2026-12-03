@@ -19,7 +19,7 @@ import {
   type Idle,
 } from '@/lib/flow';
 import { luno } from '@/lib/luno';
-import { loadSoundPref, setSound, sfx } from '@/lib/sound';
+import { loadSoundPref, setSound, soundAudible, sfx } from '@/lib/sound';
 
 const SUMMARY_ROWS: { key: keyof Answers; label: string; step: StepId }[] = [
   { key: 'name', label: 'Name', step: 'name' },
@@ -290,7 +290,8 @@ export default function Conversation() {
   }
 
   function toggleSound() {
-    const on = !sound;
+    // A click on an "On" the visitor never heard (audio still locked) confirms it instead of turning it off.
+    const on = !sound || !soundAudible();
     setSound(on); // pops once when turned on
     setSoundState(on);
   }
@@ -366,7 +367,7 @@ export default function Conversation() {
             )}
           </div>
 
-          <div className="say" ref={sayRef} tabIndex={-1} data-typing={!showInput} onClick={() => !showInput && skipTyping()}>
+          <div className="say" ref={sayRef} tabIndex={-1} role="group" aria-label="Luno" data-typing={!showInput} onClick={() => !showInput && skipTyping()}>
             <Typewriter key={`${state.step}:${text}`} text={text} instant={rm} skip={skip} onDone={onTyped} />
             {state.step === 'greet' && !skipped && !rm && (
               <span className="skip-hint" data-show={!showInput} aria-hidden="true">
@@ -421,7 +422,7 @@ export default function Conversation() {
                     <textarea
                       id="answer"
                       ref={fieldRef}
-                      rows={2}
+                      rows={3}
                       maxLength={2000}
                       placeholder={input.placeholder}
                       value={value}

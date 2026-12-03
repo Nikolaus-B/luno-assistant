@@ -144,3 +144,22 @@ test('hidden tab: no sounds; context resumed on return', async () => {
   s.sfx.pop();
   assert.equal(log.oscillators, n + 1);
 });
+
+test('a saved "On" is not audible until a sound really plays (so the pill confirms instead of turning off)', async () => {
+  storage.set('luno:sound', 'on');
+  const s = await fresh('audible');
+  s.loadSoundPref();
+  assert.equal(s.soundAudible(), false, 'locked: not audible');
+  gesture(); // the pointerdown of a click on the pill unlocks first
+  assert.equal(s.soundAudible(), false, 'unlocked but nothing heard yet');
+  // Conversation: on = !sound || !soundAudible() → stays on and confirms with a pop.
+  inGesture = true;
+  s.setSound(true);
+  inGesture = false;
+  await flush();
+  assert.equal(s.soundAudible(), true, 'after the pop the next click really turns it off');
+  last!.state = 'suspended';
+  assert.equal(s.soundAudible(), false, 'suspended again: not audible');
+  gesture();
+  assert.equal(s.soundAudible(), false, 'resumed, but nothing heard since');
+});

@@ -286,7 +286,7 @@ button { cursor: pointer; }
 
 /* ---------- Mobile ---------- */
 @media (max-width: 860px) {
-  .stage { grid-template-columns: 1fr; align-items: start; align-content: center; gap: 4px; padding-bottom: 16px; }
+  .stage { grid-template-columns: 1fr; align-items: start; align-content: start; gap: 4px; padding-bottom: 16px; }
   .robot { width: auto; height: clamp(150px, 32dvh, 340px); }
   .chat { justify-self: center; min-height: min(350px, 54dvh); border-radius: 20px; }
   .brand-sub { font-size: 12px; }
