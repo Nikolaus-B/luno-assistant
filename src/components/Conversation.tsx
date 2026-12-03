@@ -3,7 +3,21 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import Luno from './Luno';
 import Typewriter from './Typewriter';
-import { reducer, initialState, STEPS, PROGRESS, validate, type Mood, type Answers, type StepId } from '@/lib/flow';
+import {
+  reducer,
+  initialState,
+  STEPS,
+  PROGRESS,
+  validate,
+  returnReaction,
+  idleAfter,
+  NUDGE_MS,
+  SLEEP_MS,
+  type Mood,
+  type Answers,
+  type StepId,
+  type Idle,
+} from '@/lib/flow';
 import { luno } from '@/lib/luno';
 import { loadSoundPref, setSound, sfx } from '@/lib/sound';
 
@@ -14,9 +28,11 @@ const SUMMARY_ROWS: { key: keyof Answers; label: string; step: StepId }[] = [
   { key: 'email', label: 'Email', step: 'email' },
 ];
 
-const NUDGE_MS = 20_000; // "take your time"
-const SLEEP_MS = 60_000; // Luno dozes off
 const NAME_KEY = 'luno:name'; // only in this visitor's browser
+const MOTION_KEY = 'luno:motion';
+
+/** Short field labels: the question itself is already announced by the live region. */
+const FIELD_LABEL: Partial<Record<keyof Answers, string>> = { name: 'Your name', details: 'Details for Senya', email: 'Your email' };
 
 const store = {
   get(k: string) {
@@ -43,10 +59,13 @@ export default function Conversation() {
   const [value, setValue] = useState('');
   const [mood, setMoodState] = useState<Mood>('idle');
   const [sound, setSoundState] = useState(false);
-  const [rm, setRm] = useState(false);
+  const [osRm, setOsRm] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const rm = osRm || paused;
   const [echo, setEcho] = useState<{ text: string; id: number } | null>(null);
-  const [idle, setIdle] = useState<'awake' | 'nudge' | 'asleep'>('awake');
+  const [idle, setIdle] = useState<Idle>('awake');
   const [wake, setWake] = useState(0);
+  const [back, setBack] = useState(0); // bumped on each return to the tab: restarts idle timers
   const [busy, setBusy] = useState(false);
   const [tickled, setTickled] = useState(false);
   const [returning, setReturning] = useState<string | null>(null);
@@ -81,11 +100,9 @@ export default function Conversation() {
   useEffect(() => {
     setSoundState(loadSoundPref());
     setReturning(store.get(NAME_KEY));
+    setPaused(store.get(MOTION_KEY) === 'paused');
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
-    const apply = () => {
-      luno.reducedMotion = mq.matches;
-      setRm(mq.matches);
-    };
+    const apply = () => setOsRm(mq.matches);
     apply();
     mq.addEventListener('change', apply);
     const t = timers.current;
@@ -94,6 +111,14 @@ export default function Conversation() {
       t.forEach(clearTimeout);
     };
   }, []);
+
+  // One switch for all motion: the 3D scene reads luno.reducedMotion, CSS reads data-motion.
+  useEffect(() => {
+    luno.paused = paused;
+    luno.reducedMotion = rm;
+    if (paused) document.documentElement.dataset.motion = 'paused';
+    else delete document.documentElement.dataset.motion;
+  }, [paused, rm]);
 
   // Too many pokes: a short in-character line.
   useEffect(() => {
@@ -119,10 +144,12 @@ export default function Conversation() {
         return;
       }
       const away = hiddenAt ? Date.now() - hiddenAt : 0;
-      if (away < 2 * 60e3 || Date.now() - lastReaction < 10 * 60e3) return;
+      setBack((b) => b + 1); // idle timers skip firing while hidden; start them again
+      const r = returnReaction(away, Date.now() - lastReaction, luno.sleepy);
+      if (r === 'none') return;
       lastReaction = Date.now();
       setTimeout(() => {
-        if (away >= 30 * 60e3 || luno.sleepy) {
+        if (r === 'wake') {
           setWake((w) => w + 1);
           luno.winkAt = Date.now();
         } else luno.glanceAt = Date.now();
@@ -182,7 +209,7 @@ export default function Conversation() {
   // Idle: a gentle line at 20 s, a doze at 60 s. Never while the tab is hidden; any input wakes Luno.
   useEffect(() => {
     if (!showInput || state.step === 'done') return;
-    const nudge = setTimeout(() => !document.hidden && setIdle('nudge'), NUDGE_MS);
+    const nudge = setTimeout(() => !document.hidden && setIdle((i) => idleAfter(i, 'nudge')), NUDGE_MS);
     const sleep = setTimeout(() => {
       if (document.hidden) return;
       setIdle('asleep');
@@ -197,7 +224,7 @@ export default function Conversation() {
       window.removeEventListener('keydown', reset);
       window.removeEventListener('pointerdown', reset);
     };
-  }, [showInput, state.step, value, wake]);
+  }, [showInput, state.step, value, wake, back]);
 
   // Waking up (or any reset) clears the idle state; the effect above restarts the timers.
   useEffect(() => {
@@ -264,9 +291,14 @@ export default function Conversation() {
 
   function toggleSound() {
     const on = !sound;
-    setSound(on);
+    setSound(on); // pops once when turned on
     setSoundState(on);
-    if (on) sfx.pop();
+  }
+
+  function togglePause() {
+    const p = !paused;
+    store.set(MOTION_KEY, p ? 'paused' : 'on');
+    setPaused(p); // Typewriter turns instant: a half-typed line completes at once
   }
 
   const input = step.input;
@@ -286,18 +318,28 @@ export default function Conversation() {
           <h1 className="brand-name">Luno</h1>
           <span className="brand-sub">Senya&apos;s AI assistant</span>
         </div>
-        <button className="sound" type="button" onClick={toggleSound} aria-pressed={sound}>
-          <span className="sr-only">Sound</span>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
-            {sound ? (
-              <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" />
-            ) : (
-              <path d="M16.5 9.5l5 5m0-5l-5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            )}
-          </svg>
-          <span className="sound-label" aria-hidden="true">{sound ? 'On' : 'Off'}</span>
-        </button>
+        <div className="top-actions">
+          {!osRm && (
+            <button className="sound sound-icon" type="button" onClick={togglePause} aria-pressed={paused} title={paused ? 'Play animation' : 'Pause animation'}>
+              <span className="sr-only">Pause animation</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                {paused ? <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /> : <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" />}
+              </svg>
+            </button>
+          )}
+          <button className="sound" type="button" onClick={toggleSound} aria-pressed={sound}>
+            <span className="sr-only">Sound</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+              {sound ? (
+                <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+              ) : (
+                <path d="M16.5 9.5l5 5m0-5l-5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              )}
+            </svg>
+            <span className="sound-label" aria-hidden="true">{sound ? 'On' : 'Off'}</span>
+          </button>
+        </div>
       </header>
 
       <main className="stage">
@@ -326,13 +368,14 @@ export default function Conversation() {
 
           <div className="say" ref={sayRef} tabIndex={-1} data-typing={!showInput} onClick={() => !showInput && skipTyping()}>
             <Typewriter key={`${state.step}:${text}`} text={text} instant={rm} skip={skip} onDone={onTyped} />
-            <p className="sr-only" aria-live="polite">{text}</p>
             {state.step === 'greet' && !skipped && !rm && (
               <span className="skip-hint" data-show={!showInput} aria-hidden="true">
                 Tap to skip
               </span>
             )}
           </div>
+          {/* Outside .say, which takes focus between steps: focusing it must not re-read the line. */}
+          <p className="sr-only" aria-live="polite">{text}</p>
 
           <p className="note" id="answer-err" data-show={!!error} data-kind="error" aria-live="assertive">
             {error && <span key={error.n}>{error.text}</span>}
@@ -343,7 +386,7 @@ export default function Conversation() {
 
           <div className="answer" ref={answerRef} data-show={showInput} inert={!showInput}>
             {input.kind === 'chips' && (
-              <div className="chips" role="group" aria-label={text}>
+              <div className="chips" role="group" aria-label="Answers">
                 {input.options.map((o) => (
                   <button
                     key={o.value}
@@ -372,13 +415,13 @@ export default function Conversation() {
                   submit(value);
                 }}
               >
-                <label className="sr-only" htmlFor="answer">{text}</label>
+                <label className="sr-only" htmlFor="answer">{FIELD_LABEL[input.field] ?? 'Your answer'}</label>
                 {input.kind === 'textarea' ? (
                   <>
                     <textarea
                       id="answer"
                       ref={fieldRef}
-                      rows={3}
+                      rows={2}
                       maxLength={2000}
                       placeholder={input.placeholder}
                       value={value}
