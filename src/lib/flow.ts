@@ -101,6 +101,22 @@ export function validate(input: Input, value: string): string | null {
   return null;
 }
 
+export const NUDGE_MS = 20_000; // "take your time"
+export const SLEEP_MS = 60_000; // Luno dozes off
+export const GLANCE_AFTER_MS = 2 * 60e3; // away this long: a glance when the visitor returns
+export const WAKE_AFTER_MS = 30 * 60e3; // away this long (or asleep): a full wake-up with a wink
+export const REACT_COOLDOWN_MS = 10 * 60e3; // at most one return reaction per 10 minutes
+
+/** What Luno does when the tab becomes visible again. */
+export function returnReaction(awayMs: number, sinceLastReactionMs: number, sleepy: boolean): 'none' | 'glance' | 'wake' {
+  if (awayMs < GLANCE_AFTER_MS || sinceLastReactionMs < REACT_COOLDOWN_MS) return 'none';
+  return awayMs >= WAKE_AFTER_MS || sleepy ? 'wake' : 'glance';
+}
+
+export type Idle = 'awake' | 'nudge' | 'asleep';
+/** Idle timers fire nudge → asleep; a nudge timer restarted on tab return must never wake a sleeping Luno. */
+export const idleAfter = (now: Idle, fired: 'nudge' | 'asleep'): Idle => (fired === 'asleep' ? 'asleep' : now === 'awake' ? 'nudge' : now);
+
 export type State = { step: StepId; answers: Answers; editing: boolean };
 
 export type Action =
